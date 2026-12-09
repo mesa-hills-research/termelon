@@ -338,9 +338,10 @@ fn foot_keys_and_binding() {
         ["-M", "shift", "-k", "ISO_Left_Tab", "-m", "shift"]
     );
     let config = foot::config(Path::new("/tmp/f/screen.txt"));
-    assert!(
-        config.contains("pipe-visible=[sh -c \"cat > '/tmp/f/screen.txt'\"] Control+Shift+F12")
-    );
+    assert!(config.contains(
+        "pipe-visible=[sh -c \"cat > '/tmp/f/screen.txt.part'$$ \
+         && mv -f '/tmp/f/screen.txt.part'$$ '/tmp/f/screen.txt'\"] Control+Shift+F12"
+    ));
 }
 
 #[test]

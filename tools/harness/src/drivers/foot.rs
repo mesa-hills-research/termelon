@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use termelon_vt::{Key, Mods, WidthRules};
 
 use crate::driver::{
-    Driver, Error, Launch, Readback, Reports, WorkDir, clean_command, run, work_dir,
+    Driver, Error, Launch, Readback, Reports, WorkDir, clean_command, remove_old, run, work_dir,
 };
 use crate::drivers::x11;
 use crate::keys;
@@ -49,11 +49,14 @@ impl Foot {
     }
 }
 
-/// The configuration: `pipe-visible` on Ctrl+Shift+F12, writing to `screen_file`.
+/// The configuration: `pipe-visible` on Ctrl+Shift+F12, saving the screen in `screen_file`. Each
+/// press writes to a file of its own beside it, named for the shell's process id, and renames that
+/// into place, so the driver finds a whole screen or none, even while a second press writes.
 pub fn config(screen_file: &Path) -> String {
+    let path = screen_file.display();
     format!(
-        "[key-bindings]\npipe-visible=[sh -c \"cat > '{}'\"] Control+Shift+F12\n",
-        screen_file.display()
+        "[key-bindings]\npipe-visible=[sh -c \"cat > '{path}.part'$$ && mv -f '{path}.part'$$ '{path}'\"] \
+         Control+Shift+F12\n"
     )
 }
 
@@ -201,25 +204,23 @@ impl Foot {
             .size
             .ok_or(Error::Missing("a running foot".to_owned()))?;
         let path = self.screen_file();
-        let _ = std::fs::remove_file(&path);
+        remove_old(&path)?;
         let deadline = Instant::now() + timeout;
-        let mut last = None;
         // A key right after wtype's new keymap can be lost, so the binding is pressed again while
         // nothing comes.
         let mut pressed: Option<Instant> = None;
         loop {
-            if last.is_none() && pressed.is_none_or(|at| at.elapsed() >= REPRESS) {
+            if pressed.is_none_or(|at| at.elapsed() >= REPRESS) {
                 wtype(&wtype_args(Key::F(12), Mods::CTRL | Mods::SHIFT).unwrap_or_default())?;
                 pressed = Some(Instant::now());
             }
-            let now = std::fs::read_to_string(&path).ok();
-            if let Some(text) = now.as_ref().filter(|_| now == last) {
-                return Ok(parse(text, cols, rows)?.with_raw("txt", text.clone()));
+            // The binding renames the file into place once it's whole.
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                return Ok(parse(&text, cols, rows)?.with_raw("txt", text));
             }
             if Instant::now() >= deadline {
                 return Err(Error::Parse("foot piped no screen".to_owned()));
             }
-            last = now;
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -228,5 +229,64 @@ impl Foot {
 impl Drop for Foot {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::Write as _;
+    use std::process::{Child, Stdio};
+
+    use super::*;
+
+    /// Starts the binding's command as foot does, with the screen coming on its input.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a helper of tests, which fail on an error"
+    )]
+    fn pipe(screen_file: &Path) -> Child {
+        let config = config(screen_file);
+        let (_, rest) = config.split_once("[sh -c \"").unwrap();
+        let (script, _) = rest.split_once("\"]").unwrap();
+        Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_screen_file_shows_only_whole_screens() {
+        let dir = work_dir("foot-test").unwrap();
+        let path = dir.join("screen.txt");
+        // A slow press, and a second press while it writes.
+        let mut slow = pipe(&path);
+        let mut slow_input = slow.stdin.take().unwrap();
+        slow_input.write_all(b"slow first half, ").unwrap();
+        let mut quick = pipe(&path);
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_millis(300);
+        let mut quick_input = quick.stdin.take();
+        while Instant::now() < deadline {
+            if let Some(mut input) = quick_input.take() {
+                input.write_all(b"quick\n").unwrap();
+            }
+            seen.extend(std::fs::read_to_string(&path).ok());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        slow_input.write_all(b"and the rest\n").unwrap();
+        drop(slow_input);
+        while slow.try_wait().unwrap().is_none() {
+            seen.extend(std::fs::read_to_string(&path).ok());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(quick.wait().unwrap().success());
+        seen.extend(std::fs::read_to_string(&path).ok());
+        let whole = ["quick\n", "slow first half, and the rest\n"];
+        assert!(
+            seen.iter().all(|text| whole.contains(&text.as_str())),
+            "{seen:?}"
+        );
+        assert_eq!(seen.last().map(String::as_str), Some(whole[1]));
     }
 }
