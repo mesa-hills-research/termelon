@@ -1,6 +1,6 @@
 //! xterm, under X, read back with its `CSI 10 i` screen dump.
 //!
-//! The program runs under a small shell wrapper that writes its terminal device to a file, so the
+//! The program runs under a small shell script that saves its terminal device in a file, so the
 //! driver can write `CSI 10 i` there. xterm then writes `xterm.<date>.xhtml` into its working
 //! directory, the driver's own, with the screen's colours as RGB.
 
@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use termelon_vt::{Key, Mods, WidthRules};
 
 use crate::driver::{
-    Attributes, Colors, Driver, Error, Launch, Readback, Reports, WorkDir, clean_command, run,
-    work_dir, x_screenshot,
+    Attributes, Colors, Driver, Error, Launch, Readback, Reports, WorkDir, clean_command,
+    remove_old, run, start_script, work_dir, x_screenshot,
 };
 use crate::drivers::x11;
 use crate::readback::{ansi_screen, html_dump};
@@ -51,8 +51,8 @@ impl Xterm {
     }
 }
 
-/// The command line that starts xterm at a size, its program writing its terminal device to
-/// `tty_file` first.
+/// The command line that starts xterm at a size, its program saving its terminal device in
+/// `tty_file` first, as [`start_script`] does.
 pub fn start_command(launch: &Launch, dir: &Path, tty_file: &Path) -> Command {
     let mut command = clean_command("xterm");
     command.current_dir(dir);
@@ -72,13 +72,10 @@ pub fn start_command(launch: &Launch, dir: &Path, tty_file: &Path) -> Command {
     for (key, value) in &launch.env {
         command.env(key, value);
     }
-    command.args([
-        "-e",
-        "sh",
-        "-c",
-        "tty > \"$1\" && cd \"$2\" && shift 2 && exec \"$@\"",
-        "sh",
-    ]);
+    command
+        .args(["-e", "sh", "-c"])
+        .arg(start_script("tty"))
+        .arg("sh");
     command.arg(tty_file).arg(&launch.cwd).args(&launch.command);
     command
 }
@@ -167,7 +164,7 @@ impl Driver for Xterm {
         self.stop()?;
         x11::require_display()?;
         let tty_file = self.dir.join("tty");
-        let _ = std::fs::remove_file(&tty_file);
+        remove_old(&tty_file)?;
         let mut child = x11::spawn(start_command(launch, &self.dir, &tty_file), &self.dir)?;
         let pid = child.id();
         let ready = x11::wait_until(&mut child, &self.dir, || {

@@ -2,7 +2,7 @@
 //!
 //! Alacritty reports its screen only once, as its window closes, so a read ends the program and the
 //! terminal with it, and `wait_for` reads once after the program has had a moment to draw. The
-//! program runs under a shell wrapper that writes its process id to a file, so the driver can end it.
+//! program runs under a shell script that saves its process id in a file, so the driver can end it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use termelon_vt::{Key, Mods, WidthRules};
 
 use crate::driver::{
-    Attributes, Colors, Driver, Error, Launch, Readback, Reports, WorkDir, clean_command, run,
-    work_dir, x_screenshot,
+    Attributes, Colors, Driver, Error, Launch, Readback, Reports, WorkDir, clean_command,
+    remove_old, run, start_script, work_dir, x_screenshot,
 };
 use crate::drivers::x11;
 use crate::json::Json;
@@ -62,7 +62,7 @@ pub fn config(cols: u16, rows: u16) -> String {
 }
 
 /// The command line that starts Alacritty in its work directory, where `--ref-test` writes, with
-/// the program writing its process id to `pid_file` first.
+/// the program saving its process id in `pid_file` first, as [`start_script`] does.
 pub fn start_command(launch: &Launch, dir: &Path, pid_file: &Path) -> Command {
     let mut command = clean_command("alacritty");
     command.current_dir(dir).env("LIBGL_ALWAYS_SOFTWARE", "1");
@@ -73,13 +73,10 @@ pub fn start_command(launch: &Launch, dir: &Path, pid_file: &Path) -> Command {
     for (key, value) in &launch.env {
         command.env(key, value);
     }
-    command.args([
-        "-e",
-        "sh",
-        "-c",
-        "echo $$ > \"$1\" && cd \"$2\" && shift 2 && exec \"$@\"",
-        "sh",
-    ]);
+    command
+        .args(["-e", "sh", "-c"])
+        .arg(start_script("echo $$"))
+        .arg("sh");
     command.arg(pid_file).arg(&launch.cwd).args(&launch.command);
     command
 }
@@ -271,13 +268,11 @@ impl Driver for Alacritty {
         let path = self.dir.join("alacritty.toml");
         std::fs::write(&path, config(launch.cols, launch.rows))
             .map_err(|error| Error::Io(path.display().to_string(), error))?;
-        let _ = std::fs::remove_file(self.dir.join("grid.json"));
-        let mut child = x11::spawn(
-            start_command(launch, &self.dir, &self.pid_file()),
-            &self.dir,
-        )?;
-        let pid = child.id();
+        remove_old(&self.dir.join("grid.json"))?;
         let pid_file = self.pid_file();
+        remove_old(&pid_file)?;
+        let mut child = x11::spawn(start_command(launch, &self.dir, &pid_file), &self.dir)?;
+        let pid = child.id();
         // The program starts before the window shows, and keys need the window.
         let ready = x11::wait_until(&mut child, &self.dir, || {
             std::fs::read_to_string(&pid_file)

@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use harness::driver::start_script;
 use harness::drivers::{
     self, alacritty, foot, ghostty, kitty, konsole, linux, screen, tmux, vte, wezterm, xterm,
     xtermjs,
@@ -230,6 +231,7 @@ fn xterm_starts_at_the_size_with_a_bitmap_font_and_records_its_tty() {
     assert_eq!(args[..4], ["-geometry", "100x30", "-fn", "9x15"]);
     let e = args.iter().position(|arg| arg == "-e").unwrap();
     assert_eq!(args[e + 1..e + 3], ["sh", "-c"]);
+    assert_eq!(args[e + 3], start_script("tty"));
     assert_eq!(
         args[args.len() - 5..],
         ["/tmp/x/tty", "/home/ada/proj", "probe", "--scene", "text"]
@@ -367,9 +369,33 @@ fn alacritty_starts_with_its_ref_test() {
         .display()
         .to_string();
     assert_eq!(args[..3], ["--ref-test", "--config-file", config.as_str()]);
+    let e = args.iter().position(|arg| arg == "-e").unwrap();
+    assert_eq!(args[e + 1..e + 3], ["sh", "-c"]);
+    assert_eq!(args[e + 3], start_script("echo $$"));
     assert_eq!(
         args[args.len() - 5..],
         ["/tmp/a/pid", "/home/ada/proj", "probe", "--scene", "text"]
+    );
+}
+
+#[test]
+fn the_linux_console_runs_the_program_as_the_user_saving_its_pid() {
+    let args = linux::start_command(&launch(), 12, "1000", "1000", Path::new("/tmp/l/pid"));
+    assert_eq!(args[..4], ["openvt", "-f", "-c", "12"]);
+    assert!(args.iter().any(|arg| arg == "--reuid=1000"));
+    let sh = args.iter().position(|arg| arg == "sh").unwrap();
+    assert_eq!(args[sh + 1], "-c");
+    assert_eq!(args[sh + 2], start_script("echo $$"));
+    assert_eq!(
+        args[sh + 3..],
+        [
+            "sh",
+            "/tmp/l/pid",
+            "/home/ada/proj",
+            "probe",
+            "--scene",
+            "text"
+        ]
     );
 }
 

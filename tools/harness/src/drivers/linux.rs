@@ -12,7 +12,8 @@ use std::time::Duration;
 use termelon_vt::{Key, Mods, WidthRules};
 
 use crate::driver::{
-    Driver, Error, Launch, Readback, Reports, WorkDir, clean_command, run, work_dir,
+    Driver, Error, Launch, Readback, Reports, WorkDir, clean_command, remove_old, run,
+    start_script, work_dir,
 };
 use crate::readback::{ansi_screen, set_cursor};
 
@@ -76,8 +77,9 @@ fn ids() -> Result<(String, String), Error> {
     Ok((id("-u")?, id("-g")?))
 }
 
-/// The command that runs `launch`'s program on console `vt` as the user `uid`, writing its process
-/// id to `pid_file` first.
+/// The command that runs `launch`'s program on console `vt` as the user `uid`, saving its process
+/// id in `pid_file` first, as [`start_script`] does. `setpriv` drops root before the script runs,
+/// so the file is the user's.
 pub fn start_command(
     launch: &Launch,
     vt: u8,
@@ -117,7 +119,7 @@ pub fn start_command(
     args.extend([
         "sh".to_owned(),
         "-c".to_owned(),
-        "echo $$ > \"$1\" && cd \"$2\" && shift 2 && exec \"$@\"".to_owned(),
+        start_script("echo $$"),
         "sh".to_owned(),
         pid_file.display().to_string(),
         launch.cwd.display().to_string(),
@@ -197,7 +199,7 @@ impl Driver for LinuxConsole {
         let (cols, rows) = (launch.cols.to_string(), launch.rows.to_string());
         let _ = Self::sudo(&["stty", "-F", &tty, "cols", &cols, "rows", &rows]);
         let pid_file = self.pid_file();
-        let _ = std::fs::remove_file(&pid_file);
+        remove_old(&pid_file)?;
         let (uid, gid) = ids()?;
         let args = start_command(launch, self.vt, &uid, &gid, &pid_file);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();

@@ -477,6 +477,33 @@ pub fn work_dir(name: &str) -> Result<WorkDir, Error> {
     Ok(WorkDir(dir))
 }
 
+/// The `sh -c` script that starts a program in a terminal after saving what `saved` prints, for a
+/// driver that needs something only the inside of the terminal knows, such as its device. The
+/// script takes the file as `$1`, the directory to run in as `$2`, and the program and its
+/// arguments after them. The output goes to `$1.part` and is renamed to `$1` once it's all there,
+/// so the driver finds the whole of it or no file. If `saved` fails, no file appears and the
+/// program doesn't run.
+pub fn start_script(saved: &str) -> String {
+    format!(
+        "{saved} > \"$1.part\" && mv -f \"$1.part\" \"$1\" && cd \"$2\" && shift 2 && exec \"$@\""
+    )
+}
+
+/// Removes a file an earlier run left where a program is about to write, so the file found next
+/// is the new one.
+///
+/// # Errors
+///
+/// When it's there and can't be removed.
+pub fn remove_old(path: &Path) -> Result<(), Error> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(Error::Io(path.display().to_string(), error))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Takes a screenshot of the X display with ImageMagick's `import`, where there is a display.
 ///
 /// # Errors
@@ -490,4 +517,84 @@ pub fn x_screenshot(path: &Path) -> Result<bool, Error> {
     command.args(["-window", "root"]).arg(path);
     run(&mut command)?;
     Ok(true)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// Runs `start_script(saved)` with `$1` as `dir/saved` and a program that prints where it
+    /// runs and its arguments, reading `dir/saved` every millisecond while it runs. Returns the
+    /// script's success, what the program printed, and every content read.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a helper of tests, which fail on an error"
+    )]
+    fn start(dir: &Path, saved: &str) -> (bool, String, Vec<String>) {
+        let file = dir.join("saved");
+        let cwd = dir.join("in here");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", &start_script(saved), "sh"])
+            .arg(&file)
+            .arg(&cwd)
+            .args([
+                "sh",
+                "-c",
+                "printf '%s|' \"$PWD\" \"$@\"",
+                "sh",
+                "one",
+                "two words",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut seen = Vec::new();
+        while child.try_wait().unwrap().is_none() {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                seen.push(text);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let output = child.wait_with_output().unwrap();
+        let printed = String::from_utf8(output.stdout).unwrap();
+        (output.status.success(), printed, seen)
+    }
+
+    #[test]
+    fn the_start_script_saves_the_output_whole_then_runs_the_program() {
+        let dir = work_dir("start-script").unwrap();
+        // The output takes a while, as `tty` can, and the file must not show until it's done.
+        let (ok, printed, seen) = start(&dir, "{ sleep 0.3; echo whole; }");
+        assert!(ok);
+        let cwd = dir.join("in here");
+        assert_eq!(printed, format!("{}|one|two words|", cwd.display()));
+        assert!(seen.iter().all(|text| text == "whole\n"), "{seen:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("saved")).unwrap(),
+            "whole\n"
+        );
+        assert!(!dir.join("saved.part").exists());
+    }
+
+    #[test]
+    fn the_start_script_runs_nothing_when_saving_fails() {
+        let dir = work_dir("start-script").unwrap();
+        let (ok, printed, seen) = start(&dir, "false");
+        assert!(!ok);
+        assert_eq!(printed, "");
+        assert_eq!(seen, Vec::<String>::new());
+        assert!(!dir.join("saved").exists());
+    }
+
+    #[test]
+    fn an_old_file_is_removed_and_a_missing_one_is_fine() {
+        let dir = work_dir("remove-old").unwrap();
+        let file = dir.join("pid");
+        std::fs::write(&file, "1\n").unwrap();
+        remove_old(&file).unwrap();
+        assert!(!file.exists());
+        remove_old(&file).unwrap();
+        assert!(remove_old(&dir).is_err());
+    }
 }
