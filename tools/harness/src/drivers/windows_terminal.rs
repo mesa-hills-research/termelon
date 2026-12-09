@@ -18,7 +18,7 @@ use termelon_vt::{Key, Mods, WidthRules};
 
 use crate::driver::{
     Attributes, Colors, Driver, Error, Launch, POLL_INTERVAL, Readback, Reports, WorkDir, describe,
-    work_dir,
+    remove_old, work_dir,
 };
 use crate::drivers::console::{
     self, CREATE_NO_WINDOW, attach, chord, clean_environment, helper_program, kill_tree,
@@ -296,7 +296,7 @@ impl Driver for WindowsTerminal {
         require_windows()?;
         self.write_settings()?;
         let pid_file = self.dir.join("launcher.pid");
-        let _ = std::fs::remove_file(&pid_file);
+        remove_old(&pid_file)?;
         let mut command = Command::new(portable().unwrap_or_else(|| PathBuf::from("wt.exe")));
         command
             .args(["-w", "new", "--size"])

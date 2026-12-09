@@ -119,7 +119,11 @@ mod imp {
                 .map_err(|error| format!("couldn't make the console {cols}x{rows}: {error}"))?;
         }
         if let Some(path) = pid_file {
-            std::fs::write(path, std::process::id().to_string())
+            // Written beside the file and renamed into place, so the driver finds the whole id or
+            // no file.
+            let part = format!("{path}.part");
+            std::fs::write(&part, std::process::id().to_string())
+                .and_then(|()| std::fs::rename(&part, path))
                 .map_err(|error| format!("couldn't write {path}: {error}"))?;
         }
         let clone = |file: &File| {

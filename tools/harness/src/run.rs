@@ -6,7 +6,7 @@ use std::time::Duration;
 use termelon_vt::{Emulator, Key, Mods, Profile};
 
 use crate::compare::{Mismatch, compare};
-use crate::driver::{Driver, Error, Launch, Readback};
+use crate::driver::{Driver, Error, Launch, Readback, remove_old};
 use crate::json::Json;
 
 /// How long a scene may take to show its marker.
@@ -78,8 +78,8 @@ pub fn run_scene(
     let stem = format!("{}-{scene}", driver.name());
     let record = out.join(format!("{stem}.bytes"));
     let probe_report = out.join(format!("{stem}.probe.json"));
-    let _ = std::fs::remove_file(&record);
-    let _ = std::fs::remove_file(&probe_report);
+    remove_old(&record)?;
+    remove_old(&probe_report)?;
     let (probe, target, report_path, size) = (
         probe.display().to_string(),
         record.display().to_string(),

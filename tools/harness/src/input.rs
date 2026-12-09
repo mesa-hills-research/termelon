@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use termelon_vt::{Emulator, Key, Mods, Profile};
 
-use crate::driver::{Driver, Error, Launch};
+use crate::driver::{Driver, Error, Launch, remove_old};
 use crate::json::Json;
 use crate::run::SCENE_TIMEOUT;
 use crate::script;
@@ -223,8 +223,8 @@ pub fn run_input(
     let stem = format!("{}-keys-{mode}", driver.name());
     let input = out.join(format!("{stem}.input"));
     let record = out.join(format!("{stem}.bytes"));
-    let _ = std::fs::remove_file(&input);
-    let _ = std::fs::remove_file(&record);
+    remove_old(&input)?;
+    remove_old(&record)?;
     let (probe, input_arg, record_arg) = (
         probe.display().to_string(),
         input.display().to_string(),

@@ -69,8 +69,9 @@ pub(crate) fn record(options: &Options, out: &mut impl io::Write) -> Result<(), 
     let path = &options.input;
     let mut file =
         std::fs::File::create(path).map_err(|error| format!("couldn't write {path}: {error}"))?;
+    // The harness waits for the record to appear, so it's written whole.
     if let Some(record) = &options.record {
-        std::fs::write(record, &on).map_err(|error| format!("couldn't write {record}: {error}"))?;
+        crate::write_whole(record, on.as_bytes())?;
     }
     stty(&["raw", "-echo"])?;
     let _ = write!(out, "{on}{READY}");
