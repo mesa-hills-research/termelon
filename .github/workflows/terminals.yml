@@ -32,6 +32,8 @@ env:
 # Actions are pinned to commits of releases published at least 30 days before they were chosen.
 # Each job starts non-blocking (continue-on-error), and becomes required once it passed three runs
 # in a row with its expected reports and fixtures in place. docs/real-terminals.md lists which are.
+# A job's keys still run when its scenes fail, as long as the harness built and the job wasn't
+# cancelled, and its artifact uploads in every case.
 
 jobs:
   tmux:
@@ -53,12 +55,13 @@ jobs:
         timeout-minutes: 10
         run: |
           if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y tmux; fi
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version tmux
       - run: cargo test -p harness --locked --test tmux --test samples
       - run: target/debug/harness smoke tmux
       - run: target/debug/harness run tmux --probe target/debug/probe --out harness-out
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: target/debug/harness keys tmux --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -88,12 +91,13 @@ jobs:
         timeout-minutes: 10
         run: |
           if [ "$RUNNER_OS" = macOS ]; then brew install screen tmux; else sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y screen tmux; fi
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version screen
       - run: cargo test -p harness --locked --test screen
       - run: target/debug/harness smoke screen
       - run: target/debug/harness run screen --probe target/debug/probe --out harness-out
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: target/debug/harness keys screen --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -128,13 +132,14 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
           for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           xdpyinfo | head -n 5
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version kitty
       - run: target/debug/harness smoke kitty
       # On a push only the smoke test runs, and the scenes and keys run nightly.
       - if: github.event_name != 'push'
         run: target/debug/harness run kitty --probe target/debug/probe --out harness-out
-      - if: always() && github.event_name != 'push'
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name != 'push' }}
         run: target/debug/harness keys kitty --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -164,11 +169,12 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
           for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           xdpyinfo | head -n 5
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version xterm
       - run: target/debug/harness smoke xterm
       - run: target/debug/harness run xterm --probe target/debug/probe --out harness-out
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: target/debug/harness keys xterm --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -207,11 +213,12 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
           for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           xdpyinfo | head -n 5
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version wezterm
       - run: target/debug/harness smoke wezterm
       - run: target/debug/harness run wezterm --probe target/debug/probe --out harness-out
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: target/debug/harness keys wezterm --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -235,12 +242,13 @@ jobs:
       # their hashes, and node-pty builds with the image's compiler.
       - run: npm ci --no-audit --no-fund
         working-directory: tools/harness/xtermjs
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version xtermjs
       - run: cargo test -p harness --locked --test live
       - run: target/debug/harness smoke xtermjs
       - run: target/debug/harness run xtermjs --probe target/debug/probe --out harness-out
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: target/debug/harness keys xtermjs --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -272,11 +280,12 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
           for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           xdpyinfo | head -n 5
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version alacritty
       - run: target/debug/harness smoke alacritty
       - run: target/debug/harness run alacritty --probe target/debug/probe --out harness-out
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: target/debug/harness keys alacritty --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -306,12 +315,13 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
           for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           xdpyinfo | head -n 5
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version vte
       - run: cargo test -p harness --locked --test live
       - run: target/debug/harness smoke vte
       - run: target/debug/harness run vte --probe target/debug/probe --out harness-out
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: target/debug/harness keys vte --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -341,11 +351,12 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
           for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
           xdpyinfo | head -n 5
-      - run: cargo build -p harness -p probe --locked
+      - id: build
+        run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version konsole
       # Konsole and gdbus need a session bus.
       - run: dbus-run-session -- sh -c 'target/debug/harness smoke konsole && target/debug/harness run konsole --probe target/debug/probe --out harness-out'
-      - if: always()
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: dbus-run-session -- target/debug/harness keys konsole --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
