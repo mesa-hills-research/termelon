@@ -23,6 +23,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Package installs take about a minute, and several minutes from a slow mirror. apt drops a
+  # request that gets no answer for 10 seconds (its default is 30) and tries the download again, up
+  # to 5 more times across the runner's mirrors. An install step stops after 10 minutes, so a dead
+  # mirror fails that step with its own error rather than using up the job's limit.
+  APT_OPTIONS: -o Acquire::Retries=5 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10
 
 # Actions are pinned to commits of releases published at least 30 days before they were chosen.
 # Each job starts non-blocking (continue-on-error), and becomes required once it passed three runs
@@ -45,8 +50,9 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install tmux
+        timeout-minutes: 10
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y tmux; fi
       - run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version tmux
       - run: cargo test -p harness --locked --test tmux --test samples
@@ -79,8 +85,9 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install screen and tmux
+        timeout-minutes: 10
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then brew install screen tmux; else sudo apt-get update && sudo apt-get install -y screen tmux; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install screen tmux; else sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y screen tmux; fi
       - run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version screen
       - run: cargo test -p harness --locked --test screen
@@ -114,7 +121,8 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install kitty and a display
-        run: sudo apt-get update && sudo apt-get install -y kitty xvfb x11-utils xdotool imagemagick
+        timeout-minutes: 10
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y kitty xvfb x11-utils xdotool imagemagick
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
@@ -149,7 +157,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # xfonts-base has the 9x15 bitmap font the driver asks for.
       - name: Install xterm and a display
-        run: sudo apt-get update && sudo apt-get install -y xterm xfonts-base xvfb x11-utils xdotool imagemagick
+        timeout-minutes: 10
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y xterm xfonts-base xvfb x11-utils xdotool imagemagick
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
@@ -186,12 +195,13 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install WezTerm and a display
+        timeout-minutes: 10
         run: |
           curl -fsSL -o "$RUNNER_TEMP/wezterm.deb" "$WEZTERM_DEB"
           echo "$WEZTERM_SHA256  $RUNNER_TEMP/wezterm.deb" | sha256sum -c -
-          sudo apt-get update
+          sudo apt-get $APT_OPTIONS update
           # WezTerm opens its window through EGL, even with the software renderer.
-          sudo apt-get install -y "$RUNNER_TEMP/wezterm.deb" libegl1 libegl-mesa0 xvfb x11-utils xdotool imagemagick
+          sudo apt-get $APT_OPTIONS install -y "$RUNNER_TEMP/wezterm.deb" libegl1 libegl-mesa0 xvfb x11-utils xdotool imagemagick
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
@@ -255,7 +265,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # Alacritty loads libxkbcommon-x11 at run time, and its package doesn't pull it in.
       - name: Install Alacritty and a display
-        run: sudo apt-get update && sudo apt-get install -y alacritty libxkbcommon-x11-0 xvfb x11-utils xdotool imagemagick
+        timeout-minutes: 10
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y alacritty libxkbcommon-x11-0 xvfb x11-utils xdotool imagemagick
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
@@ -288,7 +299,8 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install VTE and a display
-        run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 xvfb x11-utils imagemagick
+        timeout-minutes: 10
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91 xvfb x11-utils imagemagick
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
@@ -322,7 +334,8 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install Konsole and a display
-        run: sudo apt-get update && sudo apt-get install -y konsole dbus-x11 libglib2.0-bin xvfb x11-utils xdotool imagemagick
+        timeout-minutes: 10
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y konsole dbus-x11 libglib2.0-bin xvfb x11-utils xdotool imagemagick
       - name: Start Xvfb
         run: |
           Xvfb :99 -screen 0 1280x800x24 -dpi 96 -nolisten tcp &
@@ -353,7 +366,8 @@ jobs:
           toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install foot and sway
-        run: sudo apt-get update && sudo apt-get install -y foot sway wtype
+        timeout-minutes: 10
+        run: sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y foot sway wtype
       # Windows float, so foot keeps the size it asks for rather than filling the output.
       - name: Start headless sway
         run: |
