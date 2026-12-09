@@ -113,10 +113,12 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           $out = (Resolve-Path out).Path
           $script = Join-Path $env:RUNNER_TEMP 'console-tests.cmd'
+          # The exit code goes beside its file and is moved into place, so the file appears whole.
           Set-Content -Path $script -Encoding ascii -Value @(
             '@echo off',
             "`"$env:LIB_TESTS`" --ignored --nocapture --test-threads 1 real:: > `"$out\console.txt`" 2>&1",
-            ">`"$out\exit-code.txt`" echo %ERRORLEVEL%"
+            ">`"$out\exit-code.part`" echo %ERRORLEVEL%",
+            "move /y `"$out\exit-code.part`" `"$out\exit-code.txt`" >nul"
           )
           if ($env:HOST -eq 'conhost') {
             Start-Process -FilePath "$env:windir\System32\conhost.exe" -ArgumentList "cmd.exe /d /c `"$script`""
@@ -126,7 +128,6 @@ jobs:
           }
           $until = (Get-Date).AddMinutes(15)
           while (-not (Test-Path "$out\exit-code.txt") -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
-          Start-Sleep -Seconds 1
           Get-Content "$out\console.txt" -ErrorAction SilentlyContinue
           if (-not (Test-Path "$out\exit-code.txt")) { throw "the tests never finished" }
           $code = [int](Get-Content "$out\exit-code.txt" | Select-Object -First 1)
