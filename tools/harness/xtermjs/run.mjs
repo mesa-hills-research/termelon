@@ -8,12 +8,11 @@
 //   {"read":true}       the screen, as {"ansi": rows with SGR, "cursor": [x, y], "visible": bool}
 //   {"send":"1b5b41"}   bytes, in hex, to the program as if typed
 //   {"mouse":"press","button":"left","x":3,"y":2}
-//                       a mouse event over a cell counted from 0, which xterm.js's own mouse
-//                       service reports by the modes the program set. The wheel is "scroll"
-//                       with "up" or "down".
+//                       xterm.js reports this event in the active mouse mode. Cell coordinates
+//                       start at 0. For the wheel use "scroll" with "up" or "down".
 //   {"quit":true}       ends the program and this script
 //
-// Answers to the program's queries go back to it, as a terminal sends them.
+// The program receives replies to its queries just as it would in a terminal.
 
 import { createInterface } from "node:readline";
 import headless from "@xterm/headless";
@@ -33,7 +32,7 @@ child.onExit(() => {});
 
 const reply = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 
-// xterm.js keeps a colour's mode in the top bits: 16 colours, 256 colours or RGB.
+// The high bits select 16 colours, 256 colours, or RGB.
 const P16 = 0x1000000;
 
 function color(cell, isRgb, isPalette, value, mode, base, bright, extended) {
@@ -49,8 +48,8 @@ function color(cell, isRgb, isPalette, value, mode, base, bright, extended) {
   return [];
 }
 
-// What xterm.js 6.0 keeps outside its public API: the underline's style and colour, and the link.
-// The public isUnderline() is true for a linked cell even without SGR 4.
+// The xterm.js 6.0 public API omits underline style, underline colour, and link details. Its
+// isUnderline() returns true for linked cells even without SGR 4.
 function extended(cell) {
   // A reused cell keeps the last extended attributes it held, so they count only when flagged.
   const has = cell.hasExtendedAttrs?.() ?? true;

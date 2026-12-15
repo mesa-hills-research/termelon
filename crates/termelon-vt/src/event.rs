@@ -1,4 +1,4 @@
-//! What the emulator records as it goes: events, unknown sequences, clipboard writes.
+//! The emulator records events, unknown sequences, and clipboard writes.
 
 use std::fmt;
 
@@ -28,8 +28,8 @@ impl Pos {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
-    /// A character was drawn into the cell at `at`, as a cluster `width` cells wide. `cursor` is
-    /// where the cursor was when the character came, and `cursor_visible` whether it showed.
+    /// A character was drawn at `at` in a cluster `width` cells wide. `cursor` and
+    /// `cursor_visible` record the cursor's position and visibility when the character arrived.
     Drawn {
         /// The cell drawn into, the first of a wide cluster.
         at: Pos,
@@ -40,7 +40,7 @@ pub enum Event {
         /// Whether the cursor showed.
         cursor_visible: bool,
     },
-    /// A control or a sequence moved the cursor. Drawing moves it too, which gives no event.
+    /// A control or sequence moved the cursor. Drawing also moves it but produces no move event.
     CursorMoved {
         /// Where it was.
         from: Pos,

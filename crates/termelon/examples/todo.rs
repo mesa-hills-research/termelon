@@ -24,8 +24,7 @@ fn main() -> Result<(), termelon::Error> {
     let mut terminal = Terminal::open(Options::default())?;
     let mut events = terminal.events();
     loop {
-        // (A frame the terminal hasn't taken yet is drawn again in a moment, with whatever changed
-        // meanwhile.)
+        // Retry a held frame soon so the next draw includes any changes in the meantime.
         let held = matches!(terminal.draw(|frame| draw(frame, &app))?, Drawn::Held);
         let wait = if held {
             Duration::from_millis(10)

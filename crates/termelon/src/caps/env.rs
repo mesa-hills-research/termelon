@@ -1,7 +1,8 @@
-//! What the environment says about the terminal, for what the probe didn't learn.
+//! Environment variables for features the startup probe couldn't detect.
 //!
-//! Variables leak into terminals started from another one (kitty and Alacritty don't set
-//! `TERM_PROGRAM`, so a parent's stays), so a variable only fills in what no reply said.
+//! A terminal can inherit variables from another terminal. For example, kitty and Alacritty don't
+//! set `TERM_PROGRAM`, so the parent's value persists. Termelon uses variables only where the
+//! probe got no reply.
 
 use super::{ColorDepth, Multiplexer, TerminalId};
 
@@ -43,7 +44,7 @@ impl Environment for Vars<'_> {
 pub(crate) struct Hints {
     /// The terminal, as its own variables or `TERM` name it.
     pub(crate) terminal: Option<TerminalId>,
-    /// tmux or GNU screen, from `TMUX`, `STY` or `TERM`.
+    /// tmux or GNU screen, from `TMUX`, `STY`, or `TERM`.
     pub(crate) multiplexer: Option<Multiplexer>,
     /// The colours `COLORTERM` or `TERM` promise at least.
     pub(crate) colors: Option<ColorDepth>,
@@ -81,8 +82,8 @@ pub(crate) fn hints(env: &dyn Environment) -> Hints {
     }
 }
 
-/// The terminal `env` names, from the variables terminals set for themselves, then `TERM`, then
-/// `TERM_PROGRAM`, which leaks the most.
+/// Identifies the terminal from `env`. Checks terminal-specific variables and `TERM` before
+/// `TERM_PROGRAM` because the last is most likely to come from a parent.
 fn identify(env: &dyn Environment, term: &str) -> Option<TerminalId> {
     let named = |name: &str, version: Option<String>| {
         Some(TerminalId {
@@ -126,7 +127,7 @@ fn identify(env: &dyn Environment, term: &str) -> Option<TerminalId> {
     }
 }
 
-/// Konsole's version from `KONSOLE_VERSION`, which writes 23.08.5 as `230805`.
+/// Decodes `KONSOLE_VERSION` (for example, `230805` means 23.08.5).
 fn konsole_version(digits: &str) -> Option<String> {
     let number: u32 = digits.parse().ok()?;
     Some(format!(
@@ -137,7 +138,7 @@ fn konsole_version(digits: &str) -> Option<String> {
     ))
 }
 
-/// VTE's version from `VTE_VERSION`, which writes 0.76.0 as `7600`.
+/// Decodes `VTE_VERSION` (for example, `7600` means 0.76.0).
 fn vte_version(digits: &str) -> Option<String> {
     let number: u32 = digits.parse().ok()?;
     Some(format!(

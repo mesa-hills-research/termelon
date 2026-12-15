@@ -1,4 +1,4 @@
-//! Colours, text modifiers, underline styles and the [`Style`] that combines them.
+//! Colours, text modifiers, underline styles, and the [`Style`] that combines them.
 //!
 //! The names and semantics are ratatui's, so code that builds styles with ratatui ports by
 //! changing its imports.
@@ -14,7 +14,7 @@
 
 use crate::flags::flags;
 
-/// A colour for text, its background or its underline.
+/// A colour for text, its background, or its underline.
 ///
 /// The sixteen named colours stay apart from `Indexed(0..=15)`, because they're written with
 /// different codes (`SGR 31` against `38;5;1`), and a terminal with only 16 colours may know only
@@ -22,7 +22,7 @@ use crate::flags::flags;
 /// colours it means.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Color {
-    /// The terminal's default colour, `SGR 39`, `49` or `59`.
+    /// The terminal's default colour, `SGR 39`, `49`, or `59`.
     #[default]
     Reset,
     /// ANSI black, `SGR 30`.
@@ -39,9 +39,9 @@ pub enum Color {
     Magenta,
     /// ANSI cyan, `SGR 36`.
     Cyan,
-    /// ANSI white, which most terminals show as light grey, `SGR 37`.
+    /// ANSI white (`SGR 37`). Most terminals display it as light grey.
     Gray,
-    /// ANSI bright black, which most terminals show as dark grey, `SGR 90`.
+    /// ANSI bright black (`SGR 90`). Most terminals display it as dark grey.
     DarkGray,
     /// ANSI bright red, `SGR 91`.
     LightRed,

@@ -1,8 +1,8 @@
 //! What the terminal supports, as [`Capabilities`].
 //!
-//! The terminal's answers to the startup probe come first, then environment variables, then a
-//! table of known terminals and versions for what can't be asked. `Capabilities::default()` is what
-//! the framework assumes when it knows nothing, which is the safe choice for every field.
+//! Replies to the startup probe take precedence over environment variables. A table of known
+//! terminals and versions covers features the probe can't query. When nothing is known,
+//! `Capabilities::default()` gives the safe choice for every field.
 //!
 //! `TERMELON_CAPS` sets any field by hand, for tests and for setups the probe gets wrong. It holds
 //! `field=value` pairs separated by commas, and skips a field or value it doesn't know.
@@ -13,12 +13,12 @@
 //!
 //! | Field | Values |
 //! |---|---|
-//! | Every [`Support`] field, such as `hyperlinks` or `synchronized_output` | `yes`, `no`, `unknown` |
-//! | `colors` | `truecolor`, `256`, `16`, `none` |
-//! | `keyboard` | `legacy`, `modify-other-keys`, `kitty`, `kitty:<flags>` |
+//! | Every [`Support`] field, such as `hyperlinks` or `synchronized_output` | `yes`, `no`, or `unknown` |
+//! | `colors` | `truecolor`, `256`, `16`, or `none` |
+//! | `keyboard` | `legacy`, `modify-other-keys`, `kitty`, or `kitty:<flags>` |
 //! | `terminal` | a name, then a space and a version if known |
 //! | `multiplexer` | `tmux` or `screen`, then a version if known, or `none` |
-//! | `joins_emoji`, `vs16_widens`, `ambiguous_wide` | `yes`, `no` |
+//! | `joins_emoji`, `vs16_widens`, and `ambiguous_wide` | `yes`, `no` |
 //! | `background` | `#rrggbb`, `none` |
 //! | `glyphs` | `full`, `limited` |
 
@@ -34,7 +34,7 @@ pub enum Support {
     Yes,
     /// It doesn't.
     No,
-    /// Neither its answers, its environment nor the table of known terminals says.
+    /// Neither its answers, its environment, nor the table of known terminals says.
     #[default]
     Unknown,
 }
@@ -57,9 +57,9 @@ pub enum ColorDepth {
 /// How the terminal measures the width of a grapheme cluster, as rules rather than a name, since
 /// terminals disagree in more than one way.
 ///
-/// With no rule set, a cluster takes the sum of its characters' widths (at most 7 cells), so a
-/// sequence the terminal doesn't join keeps the row aligned. The default sets none, which is what
-/// most terminals do.
+/// Without any rules a cluster takes the sum of its characters' widths up to 7 cells. This keeps
+/// rows aligned on terminals that don't join a sequence. The default enables no rules and matches
+/// most terminals.
 #[non_exhaustive]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WidthProfile {
@@ -88,19 +88,20 @@ impl WidthProfile {
 #[non_exhaustive]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyboardSupport {
-    /// The kitty keyboard protocol, which tells Shift+Enter from Enter and can report releases.
+    /// The kitty keyboard protocol. It distinguishes Shift+Enter from Enter and can report
+    /// releases.
     Kitty {
-        /// The progressive enhancement flags the terminal understands, as in kitty's `CSI > flags u`
-        /// (1 disambiguate, 2 event types, 4 alternate keys, 8 every key as an escape, 16 associated
-        /// text).
+        /// Progressive enhancement flags supported by the terminal (`CSI > flags u` in kitty).
+        /// Flag 1 disambiguates keys, 2 reports event types, and 4 reports alternate keys. Flag 8
+        /// encodes every key as an escape sequence and 16 includes associated text.
         flags: u8,
     },
-    /// xterm's modifyOtherKeys, which tells modified keys apart but has no releases.
+    /// xterm's modifyOtherKeys. It distinguishes modified keys but doesn't report releases.
     ModifyOtherKeys,
-    /// The Windows console's key records, which tell every key apart, Shift+Enter included, and
-    /// report releases.
+    /// Windows console key records. They distinguish every key (including Shift+Enter) and report
+    /// releases.
     ConsoleRecords,
-    /// The legacy encodings only, where Shift+Enter arrives as Enter.
+    /// Legacy encodings only. Shift+Enter arrives as Enter.
     #[default]
     Legacy,
 }
@@ -178,10 +179,12 @@ impl Rgb {
 
 /// What the terminal supports, found once at open.
 ///
-/// The framework falls back where a feature is missing. Private modes are sent even where support
-/// is unknown, since terminals ignore modes they don't know, and strings (OSC and DCS sequences) are
-/// sent only where support is known. A program reads these to adapt what it shows, such as
-/// offering another chord where Shift+Enter can't be told from Enter.
+/// Termelon falls back when a feature is missing. It sends private modes even when support is
+/// unknown because terminals ignore modes they don't recognize. It sends OSC and DCS strings only
+/// when support is known.
+///
+/// Use these fields to adapt the interface. For example, offer another shortcut if the terminal
+/// sends Shift+Enter and Enter as the same key.
 #[non_exhaustive]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct Capabilities {
@@ -195,11 +198,11 @@ pub struct Capabilities {
     pub colors: ColorDepth,
     /// How it measures grapheme clusters.
     pub width_profile: WidthProfile,
-    /// The alternate screen, which the Linux console lacks.
+    /// Alternate screen support. The Linux console has no alternate screen.
     pub alternate_screen: Support,
     /// How it reports keys.
     pub keyboard: KeyboardSupport,
-    /// Synchronized updates (mode 2026), which keep a frame from showing half drawn.
+    /// Synchronized updates (mode 2026) to prevent partially drawn frames from appearing.
     pub synchronized_output: Support,
     /// Grapheme clustering (mode 2027).
     pub grapheme_clustering: Support,
@@ -213,7 +216,7 @@ pub struct Capabilities {
     pub focus_events: Support,
     /// Bracketed paste (mode 2004).
     pub bracketed_paste: Support,
-    /// Mouse reports in SGR coordinates (mode 1006), which the Linux console lacks.
+    /// Mouse reports in SGR coordinates (mode 1006). The Linux console lacks this mode.
     pub mouse: Support,
     /// Copying to the clipboard with OSC 52.
     pub clipboard_write: Support,
@@ -250,7 +253,7 @@ impl ColorDepth {
     }
 }
 
-/// The capabilities `answers` and `hints` give, with the table filling in what neither says, and
+/// Detects capabilities from `answers` and `hints`. Fills gaps from the table and applies
 /// `overrides` (`TERMELON_CAPS`) last.
 pub(crate) fn detect(
     answers: &probe::Answers,
@@ -265,7 +268,7 @@ pub(crate) fn detect(
         },
         ..Capabilities::default()
     };
-    // (A reply names what answered, which a leaked variable can't.)
+    // A reply identifies the terminal directly. A variable may come from its parent.
     let replied = answers.terminal.is_some() || answers.multiplexer.is_some();
     caps.multiplexer = if replied {
         answers.multiplexer.clone()

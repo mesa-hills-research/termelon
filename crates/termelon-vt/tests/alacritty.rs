@@ -1,6 +1,5 @@
-//! A cross-check against `alacritty_terminal`, an independent emulator. Random streams of the
-//! sequences both know go through both, and their screens must agree in text, colours,
-//! attributes, links and the cursor.
+//! Replays random streams of supported sequences through both this emulator and
+//! `alacritty_terminal`. The text, colours, attributes, links, and cursor state must agree.
 //!
 //! The streams steer clear of the places where the two disagree on purpose. Each of those is a
 //! test below, which pins what each emulator does, and the crate docs list them.
@@ -40,7 +39,7 @@ struct Snapshot {
     visible: bool,
     /// The cursor's shape, with the default as a block, which is Alacritty's default.
     shape: CursorShape,
-    /// Modes 1, 7, 1004, 1006, 1049 and 2004.
+    /// Modes 1, 7, 1004, 1006, 1049, and 2004.
     modes: [bool; 6],
 }
 
@@ -53,7 +52,7 @@ const MODES: [(u16, TermMode); 6] = [
     (2004, TermMode::BRACKETED_PASTE),
 ];
 
-/// The profile closest to Alacritty: xterm's, with hyperlinks and synchronized output.
+/// Uses the closest profile to Alacritty by enabling hyperlinks and synchronized output on xterm.
 fn alacritty_profile() -> Profile {
     let mut profile = Profile {
         hyperlinks: true,
@@ -227,10 +226,10 @@ enum Op {
     Placed(u16, u16, String),
     Control(&'static str),
     Cup(u16, u16),
-    /// A relative move: CUF, CUB, CHA or VPA, and CUU, CUD, CNL or CPL in streams without a scroll
-    /// region.
+    /// A cursor move with CUF, CUB, CHA, or VPA. Streams without a scroll region also use CUU,
+    /// CUD, CNL, or CPL.
     Move(char, u16),
-    /// A move, then HT, IND, NEL, RI or LF.
+    /// A move followed by HT, IND, NEL, RI, or LF.
     PlacedControl(u16, u16, &'static str),
     /// A move, then an erase. In streams with wide characters, only erases of whole rows.
     Erase(u16, u16, char, u16),
@@ -283,8 +282,8 @@ fn narrow_text() -> impl Strategy<Value = String> {
     proptest::collection::vec(prop::sample::select(NARROW), 1..12).prop_map(|parts| parts.concat())
 }
 
-/// Text for a placed op, with its width in cells: narrow and wide characters, and combining marks
-/// after a base character.
+/// Generates text and widths in cells for a positioned operation. Includes narrow characters,
+/// wide characters, and combining marks after a base character.
 fn placed_text(wide: bool) -> impl Strategy<Value = Vec<(&'static str, u16)>> {
     let mut choices: Vec<(&'static str, u16)> = NARROW.iter().map(|&s| (s, 1)).collect();
     choices.push(("e\u{301}", 1));
@@ -349,7 +348,7 @@ fn op(cols: u16, rows: u16, wide: bool, regions: bool) -> impl Strategy<Value = 
             };
             return Op::Erase(y, x, letter, how);
         }
-        // Whole rows only: from the left edge, or up to the right edge.
+        // Erase whole rows only. For a partial erase command, place the cursor at the edge.
         match how {
             0 => Op::Erase(y, 0, letter, 0),
             1 if !(letter == 'J' && y == 1) => Op::Erase(y, cols - 1, letter, 1),

@@ -79,7 +79,7 @@ fn keys() -> Vec<Key> {
     keys
 }
 
-/// Every combination of Shift, Alt, Ctrl and Super.
+/// Every combination of Shift, Alt, Ctrl, and Super.
 fn all_mods() -> Vec<Mods> {
     (0..16)
         .map(|bits| {
@@ -136,8 +136,8 @@ fn code(key: Key, mods: Mods) -> KeyCode {
     }
 }
 
-/// The key code a key sent with its modifiers as a parameter decodes to, where a letter held with
-/// Ctrl or Alt stays lowercase, as crossterm gives it.
+/// Returns the expected key code when a parameter carries the modifiers. Like crossterm, the
+/// decoder keeps letters lowercase with Ctrl or Alt.
 fn parameterized_code(key: Key, mods: Mods) -> KeyCode {
     match key {
         Key::Char(c) if mods.intersects(Mods::CTRL | Mods::ALT) && c.is_alphabetic() => {
@@ -177,10 +177,10 @@ fn control_key(byte: u8) -> (KeyCode, KeyModifiers) {
     }
 }
 
-/// What a key sent in its legacy bytes, with no modifier parameter, decodes to. Alt survives as
-/// the ESC prefix, and Shift as a capital. The special keys keep no modifier (they have none here,
-/// but on the Linux console, which drops them). Ctrl survives on the characters that have a control
-/// code, and Ctrl+Backspace is 0x08, Ctrl+H.
+/// Returns the expected key for legacy encodings without a modifier parameter. An ESC prefix
+/// preserves Alt and a capital letter preserves Shift. Special keys have no modifiers here except
+/// on the Linux console, where the encoding drops them. Ctrl survives for characters with control
+/// codes. Ctrl+Backspace becomes 0x08 (Ctrl+H).
 fn legacy(keys: KeyEncoding, key: Key, mods: Mods) -> Decoded {
     let alt = if mods.contains(Mods::ALT) { ALT } else { NONE };
     let (code, held) = match key {
@@ -206,8 +206,8 @@ fn legacy(keys: KeyEncoding, key: Key, mods: Mods) -> Decoded {
     super::key(code, held)
 }
 
-/// Whether the bytes carry the modifiers as a parameter, kitty's `CSI ... u`, a `CSI 1 ; m X`, a
-/// `CSI n ; m ~`, modifyOtherKeys or Konsole's `SS3 m P`, so nothing is lost.
+/// Checks whether a modifier parameter preserves all modifiers. This covers kitty's `CSI ... u`,
+/// `CSI 1 ; m X`, `CSI n ; m ~`, modifyOtherKeys, and Konsole's `SS3 m P`.
 fn parameterized(bytes: &[u8]) -> bool {
     (bytes.starts_with(b"\x1b[") && (bytes.contains(&b';') || bytes.ends_with(b"u")))
         || (bytes.starts_with(b"\x1bO")
@@ -226,7 +226,7 @@ fn konsole_scrolls(key: Key, mods: Mods) -> bool {
 }
 
 /// Whether the terminal sends nothing for the key. Without the kitty protocol's flag 2 it sends no
-/// release, and where Enter, Tab and Backspace keep their legacy bytes they send none either.
+/// release, and where Enter, Tab, and Backspace keep their legacy bytes they send none either.
 /// Without the kitty protocol, F13 and up send nothing.
 fn sends_nothing(flags: u8, key: Key, mods: Mods, kind: KeyKind) -> bool {
     let legacy_keys = matches!(key, Key::Enter | Key::Tab | Key::Backspace)
@@ -238,10 +238,11 @@ fn sends_nothing(flags: u8, key: Key, mods: Mods, kind: KeyKind) -> bool {
     }
 }
 
-/// Whether tmux 3.4 sends nothing for the key, as `KeyEncoding::Tmux34` says: Ctrl with a
-/// character that has no control byte, and Shift or Ctrl with Enter, Escape, Backspace and Tab
-/// where its table has no entry, until a program asks for modifyOtherKeys. Ctrl with a character
-/// tmux has no name for sends nothing even then. Super is dropped before this.
+/// Checks whether tmux 3.4 drops the key under `KeyEncoding::Tmux34`. Super has already been
+/// removed. Until the program requests modifyOtherKeys, tmux drops Ctrl combinations without a
+/// control byte. It also drops Shift or Ctrl with Enter, Escape, Backspace, or Tab when its table
+/// has no entry. Ctrl with a character tmux can't name still produces nothing with
+/// modifyOtherKeys enabled.
 fn tmux_3_4_drops(extended: bool, key: Key, mods: Mods) -> bool {
     const KEEPS_CTRL: &str = "!#()+,-.0123456789:;<=>'`/";
     match key {
@@ -432,7 +433,7 @@ fn every_mouse_report_under_each_profile() {
                                 ScrollLeft => MouseEventKind::ScrollLeft,
                                 ScrollRight => MouseEventKind::ScrollRight,
                             };
-                            // Only Shift, Alt and Ctrl are reported, and none in mode 9.
+                            // Only Shift, Alt, and Ctrl are reported, and none in mode 9.
                             let modifiers = if tracking == 9 {
                                 NONE
                             } else {

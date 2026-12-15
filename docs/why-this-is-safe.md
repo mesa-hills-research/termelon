@@ -1,305 +1,303 @@
 # Why this is safe
 
-The library denies `unsafe_code` everywhere except two modules, `sys/macos.rs` and
-`sys/windows/console.rs`, and the harness's Windows driver, `tools/harness/src/windows.rs`. Each
-unsafe block holds one unsafe operation. Every block, `unsafe impl`, `unsafe extern` block and
-unsafe attribute has a comment directly above it that starts with `// SAFETY: [id]` and a reason,
-and the id names its entry here, a `## id` heading such as `## win-read-input`. Ids are lowercase
-letters, digits and hyphens. Blocks that make the same call for the same reason may share an entry.
+The workspace denies `unsafe_code` except in the library modules `sys/macos.rs` and
+`sys/windows/console.rs` and the harness's Windows driver in `tools/harness/src/windows.rs`. Each
+unsafe block contains one unsafe operation.
 
-The test `crates/termelon/tests/unsafe_inventory.rs` lists every `unsafe` in the workspace and fails
-when one is in any other file, when a block has no `SAFETY` comment, when an id has no entry, or when
-an entry has no code that names it. Every `##` heading in this file is an entry.
+Every unsafe block, `unsafe impl`, `unsafe extern` block, and unsafe attribute needs a comment
+directly above it. Start the comment with `// SAFETY: [id]` and explain why the operation is
+safe. Use lowercase letters, digits, and hyphens in the ID. Each `##` heading in this file names
+an ID (for example, `## win-read-input`). Blocks that make the same call for the same reason may
+share an entry.
 
-Each entry says what the call needs from its arguments, where the code meets each requirement, what
-happens when the call fails, and what a change near it must keep true.
+`crates/termelon/tests/unsafe_inventory.rs` lists every `unsafe` in the workspace. The test fails
+if it finds one in any other file, a missing `SAFETY` comment, an ID without an entry, or an entry
+without a reference in the code.
 
-On Windows, `console.rs` only makes the calls and copies what they give into plain structs. Which
-modes to set, the reader's loop and the decoding of records are safe code, tested on every system
-against a console played in memory.
+Each entry explains the call's argument requirements and how the code meets them. It also
+describes what happens on failure and what must stay true if the code changes.
+
+On Windows, `console.rs` only calls the console API and copies the results into plain structs.
+Safe code selects modes, runs the reader loop, and decodes records. Tests run this code against an
+in-memory console on every system.
 
 ## macos-select
 
-`crates/termelon/src/sys/macos.rs`, in `wait`, the reader thread's wait for input on macOS, whose
-`poll` doesn't work on `/dev/tty`.
+The reader thread calls `wait` in `crates/termelon/src/sys/macos.rs` because `poll` doesn't work
+on `/dev/tty` on macOS.
 
-`rustix::event::select` is unsafe because it can't check that every descriptor in its sets is open.
-A descriptor closed during the call, or closed and reused before it, would make it watch the wrong
-file. Its other needs are checked or met by rustix's types. Each set must have room for `nfds`
-descriptors, and the timeout must be one `select` accepts.
+`rustix::event::select` is unsafe because it can't check that every descriptor in its sets is
+open. Closing a descriptor during the call or reusing a closed descriptor before it could make
+`select` watch the wrong file. The remaining requirements are enforced by rustix's types or
+checked by the code. Each set must hold `nfds` descriptors and the timeout must be valid for
+`select`.
 
-- Every descriptor in the one set is one of `fds`, a `BorrowedFd` each, borrowed for the whole call,
-  so none can close until `select` returns.
-- `nfds` is one more than the highest of them, and the set comes from `fd_set_num_elements` with that
-  `nfds`, so it has room for each. rustix passes sets of any size, as `_DARWIN_UNLIMITED_SELECT`
-  does, so a descriptor above 1024 is fine too.
-- The timeout comes from `timespec`, which caps it at a day, well within what `select` accepts.
+- All descriptors in the single set come from `fds`. Each `BorrowedFd` keeps its descriptor open
+  until `select` returns.
+- `nfds` is one more than the highest descriptor. Sizing the set with `fd_set_num_elements` for
+  that `nfds` leaves room for every descriptor. Like `_DARWIN_UNLIMITED_SELECT`, rustix accepts
+  sets of any size, so descriptors above 1024 work too.
+- `timespec` caps the timeout at one day, well within the range `select` accepts.
 
-When `select` fails, `wait` returns the error. The reader tries again on `EINTR` and ends on any
-other error, which closes the event stream.
+If `select` fails, `wait` returns the error. The reader retries on `EINTR`. Any other error ends
+the reader and closes the event stream.
 
-A change here must keep every descriptor in the sets borrowed for the call and the sets sized from
-the highest of them. Never put a raw descriptor in a set that nothing borrows.
+Keep every descriptor borrowed throughout the call and size each set from the highest descriptor.
+Never add an unborrowed raw descriptor to a set.
 
 ## win-console-mode
 
-`crates/termelon/src/sys/windows/console.rs`, in `mode` and `set_mode`, which read and set the
-console's input and output modes.
+`mode` and `set_mode` in `crates/termelon/src/sys/windows/console.rs` read and set the console's
+input and output modes.
 
-`GetConsoleMode` needs an open console handle and a place for a `u32`, and `SetConsoleMode` an open
-console handle.
+Both `GetConsoleMode` and `SetConsoleMode` require an open console handle. The caller must borrow
+it from a `File` that outlives the call. `GetConsoleMode` also requires space for the result. It
+writes through `&raw mut` to a local `u32` that lives through the call.
 
-- The handle comes from a `File` the caller borrows for the call, so it stays open until the call
-  returns.
-- The mode is written through `&raw mut` to a local `u32`, which lives through the call.
-
-A failed call returns the system's error, and a mode the console doesn't take fails the call rather
-than changing anything. A change here must keep the handle borrowed from a `File` that outlives the
-call.
+A failed call returns the system error. An unsupported mode causes the call to fail without
+changing the mode.
 
 ## win-screen-buffer-info
 
-`crates/termelon/src/sys/windows/console.rs`, in `window`, which reads the window's rectangle.
+`window` in `crates/termelon/src/sys/windows/console.rs` reads the window rectangle.
 
-`GetConsoleScreenBufferInfo` needs an open screen buffer handle and a `CONSOLE_SCREEN_BUFFER_INFO`
-to write.
+`GetConsoleScreenBufferInfo` needs an open screen buffer handle and space for a
+`CONSOLE_SCREEN_BUFFER_INFO`. The code borrows the handle from a `File` for the call. It
+initializes a local structure with `Default` and passes it through `&raw mut`. Keep the exact
+type the API expects so the size stays correct.
 
-- The handle is borrowed from a `File` for the call.
-- The structure is a local of the type the call writes, made with `Default`, and passed through
-  `&raw mut`.
-
-A failed call returns the system's error, and the reader keeps the rectangle it had. A change here
-must keep the structure the call's own type, so its size is right.
+If the call fails, it returns the system error and the reader keeps the previous rectangle.
 
 ## win-pending-input
 
-`crates/termelon/src/sys/windows/console.rs`, in `pending`, which counts the records waiting.
+`pending` in `crates/termelon/src/sys/windows/console.rs` counts queued input records.
 
-`GetNumberOfConsoleInputEvents` needs an open input handle and a place for a `u32`. The handle is
-borrowed from a `File` for the call, and the count is a local written through `&raw mut`. A failed
-call returns the system's error, which ends the reader.
+`GetNumberOfConsoleInputEvents` needs an open input handle and space for a `u32`. The code
+borrows the handle from a `File` for the call. The function writes the count to a local variable
+through `&raw mut`. A failed call returns the system error and ends the reader.
 
 ## win-read-input
 
-`crates/termelon/src/sys/windows/console.rs`, in `read_records`, the reader's read of input
-records.
+`read_records` in `crates/termelon/src/sys/windows/console.rs` reads console input records.
 
-`ReadConsoleInputW` writes up to `nLength` records into the buffer and the number it wrote into the
-count. It waits when the input is empty.
+`ReadConsoleInputW` writes up to `nLength` records into the buffer and reports how many it wrote.
+It waits if the input is empty.
 
-- The buffer is a local array of `READ_RECORDS` records, and `nLength` is its length, so the call
-  never writes past it.
-- The count is a local `u32` written through `&raw mut`, and only that many records are read back,
-  capped at the array's length.
+- The buffer is a local array of `READ_RECORDS` records. Keep `nLength` equal to the array length
+  so the call can't write past the end.
+- The call writes the count to a local `u32` through `&raw mut`. The reader takes only that many
+  records, up to the length of the array.
 - The handle is borrowed from a `File` for the call.
-- It's called only after `GetNumberOfConsoleInputEvents` says records are waiting, so it doesn't
-  wait.
+- The reader avoids waiting by calling `ReadConsoleInputW` only after
+  `GetNumberOfConsoleInputEvents` reports queued records.
 
-A failed call returns the system's error, which ends the reader and closes the event stream. A
-change here must keep `nLength` the buffer's own length.
+A failed call returns the system error, ends the reader, and closes the event stream.
 
 ## win-record-union
 
-`crates/termelon/src/sys/windows/console.rs`, in `copy_record`, which reads an `INPUT_RECORD`'s
-union.
+`copy_record` in `crates/termelon/src/sys/windows/console.rs` reads the union in an
+`INPUT_RECORD`.
 
-Reading a union field is defined only for the field the union holds. `EventType` says which, and
-each read is in the match arm of the event type that names its field, `KeyEvent` for `KEY_EVENT`,
-`MouseEvent` for `MOUSE_EVENT` and `FocusEvent` for `FOCUS_EVENT`. Window size and menu records
-read no field. A key record's `uChar` is a union of two integers in the same place, so either read
-is defined, and `ReadConsoleInputW` fills `UnicodeChar`.
+Only read the field selected by `EventType`. Keep each read in the corresponding match arm:
 
-A change here must keep each read inside the arm of its event type.
+- `KEY_EVENT` selects `KeyEvent`.
+- `MOUSE_EVENT` selects `MouseEvent`.
+- `FOCUS_EVENT` selects `FocusEvent`.
+
+Window size and menu records require no field reads. The `uChar` union in a key record stores two
+integer fields at the same address. Either read is defined. `ReadConsoleInputW` fills
+`UnicodeChar`.
 
 ## win-create-event
 
-`crates/termelon/src/sys/windows/console.rs`, in `WakeEvent::new`, the event that wakes the reader.
+`WakeEvent::new` in `crates/termelon/src/sys/windows/console.rs` creates the event that wakes the
+reader.
 
-`CreateEventW` takes optional security attributes and an optional name, and returns a new handle or
-null. Both are null, which the call allows, and a null result returns the system's error.
+`CreateEventW` accepts null pointers for both the optional security attributes and the optional
+name. The code passes null for both. The call returns a new handle or null. On a null result
+`WakeEvent::new` returns the system error.
 
 ## win-own-event
 
-`crates/termelon/src/sys/windows/console.rs`, in `WakeEvent::new`.
+`WakeEvent::new` in `crates/termelon/src/sys/windows/console.rs` takes ownership of the new event
+handle.
 
-`OwnedHandle::from_raw_handle` needs a handle that nothing else owns, since it closes the handle
-when dropped. The handle is the one `CreateEventW` just returned, checked not to be null, and
-nothing else has seen it.
+`OwnedHandle::from_raw_handle` requires exclusive ownership because `OwnedHandle` closes the
+handle on drop. The code checks that the handle just returned by `CreateEventW` is non-null.
+Nothing else has seen it.
 
 ## win-set-event
 
-`crates/termelon/src/sys/windows/console.rs`, in `WakeEvent::wake`.
+`WakeEvent::wake` in `crates/termelon/src/sys/windows/console.rs` signals the event.
 
-`SetEvent` needs an open event handle. The handle is the event's own, owned by the `WakeEvent`
-that `self` borrows, so it's open for the call. A failure is ignored, since the reader also ends on
-its own once the program stops it.
+`SetEvent` needs an open event handle. The `WakeEvent` borrowed through `self` owns the handle
+and keeps it open for the call. Failure is ignored because the reader can also exit on its own
+when the program stops it.
 
 ## win-wait
 
-`crates/termelon/src/sys/windows/console.rs`, in `wait`, the reader's wait on the console's input
-and the wake event.
+`wait` in `crates/termelon/src/sys/windows/console.rs` waits for console input or the wake event.
 
-`WaitForMultipleObjects` reads `nCount` handles from the array and needs each to be open, and
-`nCount` to be at most 64.
+`WaitForMultipleObjects` reads `nCount` handles from the array. All handles must stay open and
+`nCount` must be at most 64.
 
-- The array holds the `N` handles given, each a `BorrowedHandle` for the call, so none can close
-  until it returns. `N` is 2.
-- The timeout is capped below `INFINITE`, or is `INFINITE` for no timeout.
+- The array holds `N` handles. Here `N` is 2. Keep each `BorrowedHandle` borrowed for the full
+  call so none can close before it returns.
+- A finite timeout is capped below `INFINITE`. A wait without a timeout uses `INFINITE`.
 
-`WAIT_FAILED` returns the system's error, and an abandoned wait (which only mutexes can give) is an
-error too. Either ends the reader. A change here must keep every handle in the array borrowed for
-the call.
+`WAIT_FAILED` returns the system error. An abandoned wait is also an error and can occur only
+with mutexes. Either error ends the reader.
 
 ## win-write-console
 
-`crates/termelon/src/sys/windows/console.rs`, in `write_units`, the writer's write to the screen.
+`write_units` in `crates/termelon/src/sys/windows/console.rs` writes to the screen.
 
-`WriteConsoleW` reads `nNumberOfCharsToWrite` UTF-16 units from the buffer, writes the count it
-wrote, and needs its reserved pointer null.
+`WriteConsoleW` reads `nNumberOfCharsToWrite` UTF-16 units from the buffer and reports how many
+it wrote. It requires a null reserved pointer.
 
-- The count is the slice's length, so the call reads only the slice.
-- The written count is a local `u32` written through `&raw mut`.
-- The reserved pointer is null, and the handle is borrowed from a `File` for the call.
+- Keep the input count equal to the length of the slice so the function reads only that slice.
+- The function writes the output count to a local `u32` through `&raw mut`.
+- The reserved pointer is null. The handle is borrowed from a `File` for the call.
 
-A failed call returns the system's error, which fails the writer. A change here must keep the count
-the slice's own length.
+A failed call returns the system error and causes the writer to fail.
 
 ## win-ctrl-handler
 
-`crates/termelon/src/sys/windows/console.rs`, in `set_ctrl_handler`, which a program's
-`restore_on_console_events` installs once.
+`restore_on_console_events` calls `set_ctrl_handler` in
+`crates/termelon/src/sys/windows/console.rs` to install the handler once.
 
-`SetConsoleCtrlHandler` keeps the function to call it on a thread of the system's for each console
-control event, so the function must stay valid for the life of the process and be safe to call from
-any thread. It's `on_console_event`, a plain function of the library, which takes no lock it could
-wait on forever (it tries the handle's lock for 50 ms) and returns false, so the system ends the
-process as it does without a handler.
+`SetConsoleCtrlHandler` stores a function pointer. For each console control event the system
+calls the function on a system thread. The handler must remain valid for the life of the process
+and be safe to call from any thread.
 
-A failed call returns the system's error. A change here must keep the handler a function that
-lives as long as the process.
+`on_console_event` is a plain library function. It never waits indefinitely for a lock. It tries
+to acquire the handle's lock for 50 ms. The handler returns false so the system ends the process
+as it would without a handler.
+
+If registration fails, `set_ctrl_handler` returns the system error.
 
 ## win-write-input
 
-`crates/termelon/src/sys/windows/console.rs`, in `testing::write_input`, which tests that need a
-real console use to type into it.
+Tests use `testing::write_input` in `crates/termelon/src/sys/windows/console.rs` to type into a
+real console.
 
-`WriteConsoleInputW` reads `nLength` records from the buffer and writes the count it wrote. The
-records are a vector and `nLength` its length, the count is a local `u32`, and the handle is borrowed
-from a `File`. The records are built whole, each union holding the field its event type names.
+`WriteConsoleInputW` reads `nLength` records from the buffer and reports how many it wrote.
+`nLength` is the length of the vector of records. Each record is fully initialized and its union
+contains the field selected by its event type. The count is a local `u32` and the handle is
+borrowed from a `File`.
 
 ## win-read-output
 
-`crates/termelon/src/sys/windows/console.rs`, in `testing::read_text`, which tests that need a real
-console use to read back the screen.
+Tests use `testing::read_text` in `crates/termelon/src/sys/windows/console.rs` to read back the
+screen of a real console.
 
-`ReadConsoleOutputCharacterW` writes up to `nLength` UTF-16 units into the buffer and the count it
-read. The buffer is a vector of `nLength` units, the count is a local `u32`, and only that many
-units are read back. The handle is borrowed from a `File`.
+`ReadConsoleOutputCharacterW` writes up to `nLength` UTF-16 units into a vector of that length.
+It writes the number of units read to a local `u32`. The code reads back only that many units and
+borrows the handle from a `File`.
 
 ## win-code-page
 
-`crates/termelon/src/sys/windows/console.rs`, in `testing::code_pages`, which a test that needs a
-real console uses to check that the code pages stay as the library found them.
+A test uses `testing::code_pages` in `crates/termelon/src/sys/windows/console.rs` to check that
+the library leaves a real console's code pages unchanged.
 
-`GetConsoleCP` and `GetConsoleOutputCP` take nothing and read the console of the process. Zero
-means failure, which returns the system's error.
+`GetConsoleCP` and `GetConsoleOutputCP` take no arguments and read the process's console. If
+either returns zero, `testing::code_pages` returns the system error.
 
 ## harness-free-console
 
-`tools/harness/src/windows.rs`, in `attach_console`, which the harness's console helper calls
-before it attaches to a program's console.
+The harness's console helper calls `attach_console` in `tools/harness/src/windows.rs` to attach
+to a program's console. It first calls `FreeConsole` to detach from its own console.
 
-`FreeConsole` takes nothing and detaches the process from its console. It fails, harmlessly, for a
-process with none, which is how the helper starts, and the result is ignored.
+`FreeConsole` takes no arguments. The helper starts without a console, so a failure to detach is
+harmless. The helper ignores the result.
 
 ## harness-attach-console
 
-`tools/harness/src/windows.rs`, in `attach_console`.
-
-`AttachConsole` takes a process id, which the call checks. A process that is gone, or has no
-console, fails the call, which returns the system's error, and the helper tries again for ten
-seconds before it gives up.
+`attach_console` in `tools/harness/src/windows.rs` passes a process ID to `AttachConsole` for
+validation. If the process no longer exists or has no console, the call fails and the helper gets
+the system error. It retries for ten seconds before giving up.
 
 ## harness-buffer-info
 
-`tools/harness/src/windows.rs`, in `info`, which reads the window, the buffer's size and the
-cursor of a screen buffer.
+`info` in `tools/harness/src/windows.rs` reads the window, size, and cursor of a screen buffer.
 
-`GetConsoleScreenBufferInfo` needs an open screen buffer handle and a `CONSOLE_SCREEN_BUFFER_INFO`
-to write. The handle is borrowed from a `File` for the call, and the structure is a local of the
-call's own type, made with `Default` and passed through `&raw mut`. A failed call returns the
-system's error.
+`GetConsoleScreenBufferInfo` requires an open screen buffer handle and space for a
+`CONSOLE_SCREEN_BUFFER_INFO`. The caller borrows the handle from a `File` for the call. It
+initializes a local structure of the required type with `Default` and passes it through
+`&raw mut`. A failed call returns the system error.
 
 ## harness-console-size
 
-`tools/harness/src/windows.rs`, in `set_console_size`, which makes a new console the size a
-driver asked for.
+`set_console_size` in `tools/harness/src/windows.rs` sets a new console to the size requested by
+the driver.
 
-`SetConsoleWindowInfo` reads a `SMALL_RECT` and `SetConsoleScreenBufferSize` takes a `COORD` by
-value. Each needs an open screen buffer handle, borrowed from a `File` for the call, and the
-rectangles are locals that live through it. A size the console refuses fails the call, which
-returns the system's error and changes nothing.
+`SetConsoleWindowInfo` reads a `SMALL_RECT`. `SetConsoleScreenBufferSize` takes a `COORD` by
+value. Both calls require an open screen buffer handle borrowed from a `File`. Each rectangle is
+a local variable that lives through the call. If the console rejects a size, the failed call
+returns the system error without changing the size.
 
 ## harness-read-output
 
-`tools/harness/src/windows.rs`, in `read_window`, which reads the cells of a console's window.
+`read_window` in `tools/harness/src/windows.rs` reads the cells in a console window.
 
-`ReadConsoleOutputW` writes the cells of a region into a buffer whose size it's told, and writes
-back the region it read.
+`ReadConsoleOutputW` writes the cells in a region to a buffer of the specified dimensions. It
+also writes back the region it read.
 
-- The buffer is a vector of `cols` times `rows` cells, and the size the call is given is `cols` by
-  `rows`, so the call writes inside it.
-- The region is the window, whose size is the same `cols` by `rows`, read from the console just
-  before. A window that changed meanwhile is clipped to the buffer's size by the call.
-- The region is a local written through `&raw mut`, and the handle is borrowed from a `File`.
+- The buffer is a vector of `cols` times `rows` cells. Keep the buffer length consistent with the
+  `cols` by `rows` size passed to the function so all writes fit.
+- The region is the window rectangle read from the console just before the call. It measures
+  `cols` by `rows`. If the window changes in the meantime, the function clips the region to the
+  buffer size.
+- The function writes the region to a local variable through `&raw mut`. The caller borrows the
+  handle from a `File`.
 
-A failed call returns the system's error. A change here must keep the buffer's length and the
-size the call is given the same.
+A failed call returns the system error.
 
 ## harness-char-union
 
-`tools/harness/src/windows.rs`, in `read_window`.
+`read_window` in `tools/harness/src/windows.rs` reads the `Char` union in `CHAR_INFO`.
 
-A `CHAR_INFO`'s `Char` is a union of two integers in the same place, so reading either is
-defined, and `ReadConsoleOutputW` fills `UnicodeChar`.
+Both integer fields occupy the same address, so either read is defined. `ReadConsoleOutputW`
+fills `UnicodeChar`.
 
 ## harness-cursor-info
 
-`tools/harness/src/windows.rs`, in `read_window`.
+`read_window` in `tools/harness/src/windows.rs` calls `GetConsoleCursorInfo` to read the cursor
+state.
 
-`GetConsoleCursorInfo` needs an open screen buffer handle, borrowed from a `File` for the call, and
-a `CONSOLE_CURSOR_INFO` to write, a local of the call's own type passed through `&raw mut`. A
-failed call returns the system's error.
+The call requires an open screen buffer handle and space for a `CONSOLE_CURSOR_INFO`. The caller
+borrows the handle from a `File` for the call and passes a local structure of the required type
+through `&raw mut`. A failed call returns the system error.
 
 ## harness-write-input
 
-`tools/harness/src/windows.rs`, in `write_input`, which types key records into a console.
+`write_input` in `tools/harness/src/windows.rs` sends key records to a console.
 
-`WriteConsoleInputW` reads `nLength` records from the buffer and writes the count it wrote. The
-records are a vector and `nLength` its length, the count is a local `u32`, and the handle is
-borrowed from a `File`. Each record is built whole, its union holding the `KeyEvent` its event
-type names.
+`WriteConsoleInputW` reads `nLength` records from a vector of that length and reports how many it
+wrote. Each record is fully initialized. Its union holds the `KeyEvent` selected by its event
+type. The count is a local `u32` and the handle is borrowed from a `File`.
 
 ## harness-send-input
 
-`tools/harness/src/windows.rs`, in `send`, which presses keys in Windows Terminal's window.
+`send` in `tools/harness/src/windows.rs` presses keys in the Windows Terminal window.
 
-`SendInput` reads `cInputs` structures of `cbSize` bytes each. The inputs are a slice whose length
-is `cInputs`, `cbSize` is the size of `INPUT`, and each is a keyboard input built whole, its union
-holding the `ki` its type names. Fewer inputs sent than given returns the system's error.
+`SendInput` reads `cInputs` structures of `cbSize` bytes each. The input slice has `cInputs`
+elements and `cbSize` is the size of `INPUT`. Each element is a fully initialized keyboard input.
+Its union contains the `ki` field selected by its type. If `SendInput` sends fewer inputs than
+requested, `send` returns the system error.
 
 ## harness-find-window
 
-`tools/harness/src/windows.rs`, in `press_in_window`, which finds Windows Terminal's window.
+`press_in_window` in `tools/harness/src/windows.rs` finds the Windows Terminal window.
 
 `FindWindowW` reads a NUL-terminated UTF-16 class name and an optional window name. The class
-name is a vector ending in 0 that lives through the call, and the window name is null, which
-matches any window. No window found is a null handle, which the driver reports.
+name is a vector ending in 0 that lives through the call. A null window name matches any window.
+The driver reports a failure if `FindWindowW` returns a null handle because it found no window.
 
 ## harness-foreground
 
-`tools/harness/src/windows.rs`, in `press_in_window`.
+`press_in_window` in `tools/harness/src/windows.rs` checks and sets the foreground window.
 
-`GetForegroundWindow` takes nothing. `SetForegroundWindow` takes a window handle, here the one
-`FindWindowW` gave just before. A window that closed since makes the call fail, which changes
-nothing, and the driver then finds the window isn't in front and reports it.
+`GetForegroundWindow` takes no arguments. `SetForegroundWindow` takes the handle just returned by
+`FindWindowW`. If the window has since closed, the call fails without changing anything. The
+driver detects that the window isn't in front and reports it.

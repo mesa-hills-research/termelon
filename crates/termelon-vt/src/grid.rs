@@ -48,8 +48,8 @@ impl Symbol {
 
 /// One cell of the screen.
 ///
-/// A wide cluster takes its first cell, which holds the text and the width, and continuation cells
-/// after it, which hold no text and have width 0. A continuation cell carries its leader's style.
+/// A wide cluster stores its text and width in the first cell. Each continuation cell has the
+/// same style as the first cell but holds no text and has width 0.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Cell {
     symbol: Symbol,
@@ -105,8 +105,8 @@ impl fmt::Debug for Cell {
     }
 }
 
-/// The cells of one screen, row by row. Every operation keeps one invariant: a wide cluster always
-/// has all of its continuation cells, and no continuation cell is without its leader.
+/// The cells of one screen in row order. A wide cluster always has all its continuation cells and
+/// each continuation cell always has a leading cell.
 #[derive(Clone, Debug)]
 pub(crate) struct Grid {
     cols: u16,
@@ -132,9 +132,9 @@ impl Grid {
 
     /// Writes a cluster of `width` cells at `x`. The caller makes sure it fits.
     ///
-    /// Parts of wide clusters that stick out of the cells written become blanks, or with
-    /// `keep_halves`, keep the cluster's text in a narrow cell, as a terminal that leaves the other
-    /// half of a wide character on the screen shows it.
+    /// Overwriting part of a wide cluster normally blanks the rest of it. With `keep_halves`, a
+    /// narrow cell keeps the original text to simulate terminals that leave half of the character
+    /// visible.
     pub(crate) fn put(
         &mut self,
         x: u16,

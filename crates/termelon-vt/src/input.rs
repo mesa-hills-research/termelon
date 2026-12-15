@@ -56,7 +56,7 @@ impl Mods {
     /// Super, the Windows or Command key.
     pub const SUPER: Mods = Mods(8);
 
-    /// The bits as terminals number them: shift 1, alt 2, ctrl 4, super 8.
+    /// Returns the terminal's modifier bits for Shift (1), Alt (2), Ctrl (4), and Super (8).
     pub const fn bits(self) -> u8 {
         self.0
     }
@@ -91,7 +91,7 @@ impl BitOr for Mods {
     }
 }
 
-/// Whether a key went down, repeats or came up.
+/// Whether a key went down, repeats, or came up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum KeyKind {
     /// It went down.
@@ -144,7 +144,7 @@ pub struct Mouse {
     pub x: u16,
     /// The row, from 0.
     pub y: u16,
-    /// The modifiers held. Only shift, alt and ctrl are reported.
+    /// The modifiers held. Only shift, alt, and ctrl are reported.
     pub mods: Mods,
 }
 

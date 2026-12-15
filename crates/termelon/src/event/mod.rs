@@ -32,9 +32,9 @@ pub(crate) mod records;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Event {
-    /// A key was pressed, repeated or released.
+    /// A key was pressed, repeated, or released.
     Key(KeyEvent),
-    /// The mouse was clicked, dragged or scrolled.
+    /// The mouse was clicked, dragged, or scrolled.
     Mouse(MouseEvent),
     /// Text was pasted, with its line breaks as `\n`.
     Paste(String),
@@ -64,7 +64,7 @@ pub enum Scheme {
 ///
 /// Where the terminal can tell them apart, a typed capital is `Char('A')` with `SHIFT`, Shift+Tab
 /// is [`KeyCode::BackTab`], and Ctrl+J (a line feed) differs from Enter. Two key events are equal
-/// when their key, modifiers and kind are, whatever the terminal sent them as.
+/// when their key, modifiers, and kind are, whatever the terminal sent them as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct KeyEvent {
@@ -72,7 +72,7 @@ pub struct KeyEvent {
     pub code: KeyCode,
     /// The modifiers held.
     pub modifiers: KeyModifiers,
-    /// Whether it was pressed, repeated or released. Only some terminals report repeats and
+    /// Whether it was pressed, repeated, or released. Only some terminals report repeats and
     /// releases.
     pub kind: KeyEventKind,
 }
@@ -84,7 +84,7 @@ impl KeyEvent {
         Self::new_with_kind(code, modifiers, KeyEventKind::Press)
     }
 
-    /// A press, repeat or release of `code` with `modifiers`.
+    /// A press, repeat, or release of `code` with `modifiers`.
     #[must_use]
     pub const fn new_with_kind(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> Self {
         Self {
@@ -99,10 +99,10 @@ impl KeyEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum KeyCode {
-    /// A key that types a character, as it types it with Shift held (`'A'` with Shift). With Ctrl
-    /// or Alt held as well, the kitty keyboard protocol and modifyOtherKeys give a letter
-    /// lowercase, as crossterm does, so a `Char('c')` arm with Ctrl takes Ctrl+Shift+C there as it
-    /// does where the terminal sends 0x03 for both.
+    /// A character key. Shift produces the typed character (`'A'` with Shift). When Ctrl or Alt
+    /// is also held, the kitty keyboard protocol and modifyOtherKeys give lowercase letters to
+    /// match crossterm. A `Char('c')` handler with Ctrl can match Ctrl+Shift+C just as it would
+    /// on a terminal that sends 0x03 for both.
     Char(char),
     /// Enter, or Return.
     Enter,
@@ -152,8 +152,7 @@ pub enum KeyCode {
     Pause,
     /// A media key.
     Media(MediaKey),
-    /// A modifier key pressed on its own, which only the kitty keyboard protocol and Windows
-    /// report.
+    /// A standalone modifier key. Only the kitty keyboard protocol and Windows report these keys.
     Modifier(ModifierKey),
 }
 
@@ -254,7 +253,7 @@ impl KeyModifiers {
     pub const NONE: Self = Self::empty();
 }
 
-/// Whether a key went down, repeated or came up.
+/// Whether a key went down, repeated, or came up.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyEventKind {
     /// It went down.
@@ -266,7 +265,7 @@ pub enum KeyEventKind {
     Release,
 }
 
-/// A mouse button press, release, drag or scroll, at a cell.
+/// A mouse button press, release, drag, or scroll, at a cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct MouseEvent {

@@ -1,5 +1,5 @@
-//! The terminal end to end, on a pty whose other side the emulator plays as each terminal: the
-//! probe's results, what open turns on, keys in, a resize, and close.
+//! End-to-end terminal tests. The emulator runs a terminal profile on the other side of a pty.
+//! Tests check probe results, modes enabled at open, keystrokes, resize, and close.
 
 use std::fs::File;
 use std::io::{PipeWriter, Read, Write};
@@ -143,7 +143,7 @@ impl Drop for Played {
     }
 }
 
-/// Opens a terminal on `played` with `options`, the variables `vars` and `TERMELON_CAPS` unset.
+/// Opens a terminal on `played` with `options`, the variables `vars`, and `TERMELON_CAPS` unset.
 /// Unless `options` sets a probe timeout, the probe waits as long as a test does, since the
 /// emulator answers it however busy the machine.
 fn open(
@@ -178,8 +178,8 @@ fn next(terminal: &Terminal) -> Event {
         .expect("an event")
 }
 
-/// The probe, open, keys, a resize and close in one terminal, with what `check` expects of the
-/// capabilities.
+/// Checks the probe, open, key input, resize, and close for one terminal. `check` specifies the
+/// expected capabilities.
 fn end_to_end(
     profile: Profile,
     vars: &'static [(&'static str, &'static str)],
@@ -382,7 +382,7 @@ fn a_silent_terminal_times_the_probe_out() {
     terminal.close().unwrap();
 }
 
-/// The title, the bell, a copy and the mouse go out where the terminal takes them, in order.
+/// The title, the bell, a copy, and the mouse go out where the terminal takes them, in order.
 #[test]
 fn out_of_band_commands_reach_the_terminal() {
     let (played, signals) = Played::new(Profile::kitty());
@@ -466,10 +466,9 @@ fn the_background_is_set_and_put_back() {
     }
 }
 
-/// What the terminal reads after a frame it took late. `turn_on` runs while the terminal reads,
-/// until it shows `on`, then the terminal stops reading, a frame waits to be written, `turn_off`
-/// runs, and the terminal closes, which drops what `turn_off` sent, since its write hadn't
-/// started.
+/// Returns the output the terminal reads after accepting a frame late. Run `turn_on` while the
+/// terminal reads until it shows `on`. Stop reading so the next frame waits, run `turn_off`, then
+/// close. Closing drops the output of `turn_off` because its write hasn't started.
 fn turned_off_just_before_close(
     turn_on: impl FnOnce(&mut Terminal) + Send + 'static,
     on: &[u8],
@@ -597,9 +596,8 @@ fn mouse_reports_turned_off_just_before_close_go_off() {
     }
 }
 
-/// While the first colour waits for the answer that tells whether the colour reported was the
-/// default, and when none comes, a reset puts the colour back as it was, set, so a colour a
-/// shell's theme set over the default isn't lost.
+/// Until a reply confirms the reported colour was the default, a reset restores it explicitly.
+/// This also applies if no reply arrives, so a shell theme's override isn't lost.
 #[test]
 fn a_background_with_no_answer_goes_back_as_it_was() {
     let (played, signals) = Played::new(Profile::kitty());
@@ -978,7 +976,7 @@ fn the_cursor_keeps_the_users_shape_until_a_frame_sets_one() {
         capabilities: Some(caps),
         ..Options::default()
     };
-    // What a terminal opened, drawn on twice and closed was shown, all of it.
+    // What a terminal opened, drawn on twice, and closed was shown, all of it.
     let run = |shape: Option<CursorShape>| {
         let (mut read, write) = std::io::pipe().unwrap();
         let shown = std::thread::spawn(move || {
@@ -1098,8 +1096,8 @@ fn frames_read_the_size_from_the_terminal() {
     }
 }
 
-/// While the terminal is busy, titles, copies and bells wait for the next packet, where the last
-/// title and copy win and the bells ring once.
+/// While the terminal is busy, titles, copies, and bells wait for the next packet. Only the last
+/// title and copy are sent and the bell rings once.
 #[test]
 fn out_of_band_commands_wait_for_a_busy_terminal() {
     use crate::output::writer::tests::{block_on, full_pipe};

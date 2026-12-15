@@ -74,14 +74,15 @@ pub fn start_command(launch: &Launch, socket: &str) -> Command {
     command
 }
 
-/// The arguments of the readback: the screen with colours and attributes, then the cursor.
+/// Arguments to read the screen with colours, attributes, and cursor state.
 pub const GET_TEXT: [&str; 5] = ["get-text", "--extent", "screen", "--ansi", "--add-cursor"];
 
-/// Rebuilds kitty's `get-text --ansi --add-cursor` output, whose last line ends with the cursor's
-/// place, visibility and shape as escape sequences. It writes dotted and dashed underlines as none
-/// (`decoration_as_sgr` in its `line.c` knows only the first three styles in 0.32, and drops the
-/// style's number in 0.45), and the palette's first sixteen colours as the named ones, since kitty
-/// stores `38;5;1` as it stores `31`.
+/// Rebuilds the screen from kitty's `get-text --ansi --add-cursor`. Escape sequences at the end
+/// of the last line encode cursor position, visibility, and shape.
+///
+/// The output omits dotted and dashed underlines. In `line.c`, `decoration_as_sgr` knows only the
+/// first three styles in 0.32 and drops the style number in 0.45. The first sixteen palette
+/// entries appear as named colours because kitty stores `38;5;1` and `31` identically.
 ///
 /// # Errors
 ///

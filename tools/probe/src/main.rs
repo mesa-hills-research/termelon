@@ -1,4 +1,4 @@
-//! Runs inside a real terminal, measures it and draws test scenes, then writes a report.
+//! Measures a real terminal, draws test scenes, and writes a report.
 //!
 //! ```text
 //! probe --list
@@ -6,17 +6,17 @@
 //! probe --keys MODE --input FILE [--record FILE] [--hold SECONDS]
 //! ```
 //!
-//! It opens the terminal with the framework, which asks what the terminal supports and measures
-//! its widths, and checks the size is the one asked for. It draws the scene as a frame, which ends
-//! with `probe-done:NAME` on the last row, after the frames some scenes draw first. Then it holds the screen, recording every event, until
-//! its input ends, `q` is pressed, or `--hold` seconds pass (300 by default). It saves to
-//! `--record` every byte the framework wrote, for the harness to compute the screen the terminal
-//! should show, and writes its report as JSON, both once the frame is drawn and again at the end.
+//! The framework queries the terminal's capabilities and measures character widths. The probe
+//! checks the terminal size before drawing the scene. Some scenes take several frames. The last
+//! frame shows `probe-done:NAME` on the bottom row.
 //!
-//! With `--keys`, it saves instead the raw bytes the terminal sends to `--input`, in a mode of
-//! `legacy`, `disambiguate` (the kitty keyboard protocol's flag 1) or `modify-other-keys`
-//! (xterm's level 2), each with SGR mouse reports on, and the bytes that set the mode to
-//! `--record`.
+//! The probe records events until EOF, a press of `q`, or the `--hold` timeout (300 seconds by
+//! default). After drawing and again at exit it saves the framework's output bytes and, if
+//! requested, a JSON report. The harness uses `--record` to compute the expected screen.
+//!
+//! With `--keys`, the probe saves raw terminal input to `--input` and mode setup bytes to
+//! `--record`. Choose `legacy`, `disambiguate` (kitty keyboard flag 1), or `modify-other-keys`
+//! (xterm level 2). All three enable SGR mouse reports.
 
 mod input;
 mod report;

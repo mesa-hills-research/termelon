@@ -148,9 +148,9 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// A colour as OSC 10 and 11 set it, in `XParseColor`'s `rgb:R/G/B` form (1 to 4 hex digits a
-/// channel, scaled) or its `#RGB` forms (1 to 4 digits a channel, the high bits). Names aren't
-/// known.
+/// Parses OSC 10 and 11 colours in `XParseColor` format. Each channel has 1 to 4 hex digits.
+/// `rgb:R/G/B` scales the values and `#RGB` uses them as the high bits. Named colours aren't
+/// supported.
 pub(crate) fn parse_color(spec: &str) -> Option<(u8, u8, u8)> {
     // A channel's value and its number of bits.
     let hex = |digits: &str| -> Option<(u32, u32)> {

@@ -168,7 +168,7 @@ fn has_pending_is_an_esc_or_an_introducer_at_the_end() {
 }
 
 /// Input held while the terminal is silent is given up on. A pending ESC or introducer becomes
-/// keys, and a sequence, a string or part of a character is dropped, so what's typed next decodes
+/// keys, and a sequence, a string, or part of a character is dropped, so what's typed next decodes
 /// as itself.
 #[test]
 fn held_input_is_given_up_on() {

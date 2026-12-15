@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use super::tokenizer::MAX_STRING;
 use super::*;
 
-/// Bytes weighted toward the ones that start, continue and end sequences, so the random input
+/// Bytes weighted toward the ones that start, continue, and end sequences, so the random input
 /// reaches every state.
 fn noisy_bytes(max_len: usize) -> impl Strategy<Value = Vec<u8>> {
     let interesting = prop::sample::select(

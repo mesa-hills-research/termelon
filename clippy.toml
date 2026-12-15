@@ -1,4 +1,4 @@
-# Tests state their expectations with unwrap, expect and panics, and may print.
+# Tests state their expectations with unwrap, expect, and panics, and may print.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

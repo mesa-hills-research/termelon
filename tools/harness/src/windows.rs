@@ -1,7 +1,6 @@
-//! The harness's calls into Windows, the only unsafe code in the harness. Each call, and each read
-//! of a union field, is in a block of its own, whose comment names its entry in
-//! `docs/why-this-is-safe.md`. The module copies what the calls give into plain values and decides
-//! nothing, so what the drivers do with them is safe code.
+//! The harness confines unsafe code to these Windows bindings. Each call or union field read has
+//! a separate block with a comment pointing to `docs/why-this-is-safe.md`. The bindings copy
+//! results into plain values for the drivers to process in safe code.
 #![expect(
     unsafe_code,
     reason = "the console and input APIs are reachable only through foreign calls, and their records are unions"
@@ -132,9 +131,9 @@ pub fn read_window(output: &File) -> io::Result<Cells> {
         X: coordinate(cols),
         Y: coordinate(rows),
     };
-    // SAFETY: [harness-read-output] the buffer holds `cols` by `rows` cells, the size the call is
-    // given, and the region is the window, as large, so the call writes inside the buffer. The
-    // handle is borrowed for the call.
+    // SAFETY: [harness-read-output] The handle stays borrowed for the call. The buffer holds
+    // `cols` by `rows` cells. Both the supplied size and the window region match those
+    // dimensions, so writes stay inside the buffer.
     let ok = unsafe {
         ReadConsoleOutputW(
             raw(output),
@@ -213,8 +212,8 @@ pub fn write_input(input: &File, keys: &[KeyRecord]) -> io::Result<()> {
         .collect();
     let count = u32::try_from(records.len()).unwrap_or(u32::MAX);
     let mut written = 0;
-    // SAFETY: [harness-write-input] the handle is borrowed for the call, the vector holds `count`
-    // records, which bounds what the call reads, and `written` is a u32 it writes.
+    // SAFETY: [harness-write-input] The handle stays borrowed for the call. The vector holds
+    // `count` records and the call reads at most that many. `written` is a writable u32.
     let ok = unsafe { WriteConsoleInputW(raw(input), records.as_ptr(), count, &raw mut written) };
     check(ok)
 }
@@ -239,8 +238,8 @@ fn key_input(virtual_key: u16, down: bool) -> INPUT {
 fn send(inputs: &[INPUT]) -> io::Result<()> {
     let count = u32::try_from(inputs.len()).unwrap_or(u32::MAX);
     let size = i32::try_from(size_of::<INPUT>()).unwrap_or(i32::MAX);
-    // SAFETY: [harness-send-input] the slice holds `count` inputs, which bounds what the call
-    // reads, each a keyboard input whose union holds `ki`, and `size` is the size of one.
+    // SAFETY: [harness-send-input] The slice holds `count` inputs and the call reads at most that
+    // many. Each is a keyboard input with `ki` in the union. `size` is the size of one input.
     let sent = unsafe { SendInput(count, inputs.as_ptr(), size) };
     if sent == count {
         Ok(())

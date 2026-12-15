@@ -1,5 +1,5 @@
-//! The probe's report: what the terminal is and supports, as the framework found it, and what came
-//! in while the scene showed. It's JSON, written with a few lines of our own.
+//! The probe's JSON report includes terminal identification, detected capabilities, and events
+//! received while the scene was visible.
 
 use std::fmt::Debug;
 use std::fmt::Write as _;

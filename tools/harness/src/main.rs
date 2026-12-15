@@ -1,4 +1,4 @@
-//! Starts real terminals with the probe, drives them and reads back what they show.
+//! Runs the probe in real terminals, drives them, and reads back their screens.
 //!
 //! ```text
 //! harness list
@@ -9,19 +9,19 @@
 //! harness keys TERMINAL --probe PATH [--mode NAME]... [--out DIR] [--fixtures DIR] [--update]
 //! ```
 //!
-//! `run` runs each scene (every scene the probe lists, by default) and writes a report, both
-//! screens in the styled-text format and an HTML page per scene into the output directory. Then
-//! it holds what the terminal answered the probe against the terminal version's expected report,
-//! in `tools/harness/expected` by default, and names each change. `--update` writes the report
-//! as it is now, and the output directory's `expected` has it either way.
+//! `run` draws all scenes listed by the probe unless you select specific scenes. For each scene
+//! it writes a report, both screens in styled-text format, and an HTML page. It compares the
+//! probe replies with the expected report for the terminal version and lists each difference.
 //!
-//! `keys` presses the scripted keys and mouse events in each mode (every mode, by default), holds
-//! what the terminal sent against what `termelon-vt` says it sends, and names each change since
-//! the input fixture of the terminal's version, in `crates/termelon/tests/fixtures/input` by
-//! default. `--update` writes the fixtures as they are now, and the output directory's
-//! `fixtures` has them either way.
+//! `keys` runs scripted key and mouse events in the selected modes (all by default). It compares
+//! the terminal's input bytes with `termelon-vt` and lists changes from the input fixtures for
+//! that terminal version.
 //!
-//! Both exit with 1 when something differs or a step fails, and with 2 on a bad command line.
+//! The commands save current reports in `expected` and input fixtures in `fixtures` under the
+//! output directory. Use `--update` to replace the references too. Their default locations are
+//! `tools/harness/expected` and `crates/termelon/tests/fixtures/input` respectively.
+//!
+//! Both commands exit with 1 on a difference or a failed step and 2 on a bad command line.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};

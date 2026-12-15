@@ -1,8 +1,8 @@
 name: Terminals
 
-# Runs the harness in real terminals. Each starts with the probe, shows its scenes, and is read back
-# and compared with termelon-vt. tmux, xterm.js and a kitty smoke test run on every push to main, and
-# the rest nightly, on demand, and on pull requests labelled `terminals`.
+# The probe draws scenes in real terminals. The harness compares each screen with termelon-vt.
+# Pushes to main run tmux, xterm.js, and a kitty smoke test. The full suite runs nightly, on
+# demand, and for pull requests labelled `terminals`.
 
 on:
   push:
@@ -23,19 +23,19 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # Package installs take about a minute, and several minutes from a slow mirror. apt drops a
-  # request that gets no answer for 10 seconds (its default is 30) and tries the download again, up
-  # to 5 more times across the runner's mirrors. An install step stops after 10 minutes, so a dead
-  # mirror fails that step with its own error rather than using up the job's limit. Each install
-  # first runs .github/ubuntu-sources.sh, which restores the Ubuntu package sources on a runner that
-  # started without them.
+  # Package installation takes about a minute or several minutes on a slow mirror. Reduce apt's
+  # timeout from 30 seconds to 10 and allow up to 5 retries across mirrors. A 10-minute step limit
+  # lets a failed install report its own error before the job times out. Run
+  # .github/ubuntu-sources.sh first to restore any missing Ubuntu sources.
   APT_OPTIONS: -o Acquire::Retries=5 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10
 
-# Actions are pinned to commits of releases published at least 30 days before they were chosen.
-# Each job starts non-blocking (continue-on-error), and becomes required once it passed three runs
-# in a row with its expected reports and fixtures in place. docs/real-terminals.md lists which are.
-# A job's keys still run when its scenes fail, as long as the harness built and the job wasn't
-# cancelled, and its artifact uploads in every case.
+# Actions were pinned by commit when their releases were at least 30 days old.
+# Each job starts with
+# continue-on-error. It becomes required after three consecutive passes with the expected reports
+# and fixtures. See docs/real-terminals.md for the current list.
+#
+# Run key tests even if scenes fail unless the build failed or the job was cancelled. Always
+# upload the artifact.
 
 jobs:
   tmux:
@@ -394,9 +394,8 @@ jobs:
       - run: cargo build -p harness -p probe --locked
       - run: target/debug/harness version foot
       - run: target/debug/harness smoke foot
-      # wtype's keys aren't a keyboard's: its keymap has one level per key, so Shift with a letter
-      # doesn't reach foot as a keyboard sends it, and the first key after a new keymap can be
-      # lost. foot's keys aren't checked.
+      # Skip key tests on foot. wtype uses one level per key, so Shift with a letter doesn't match
+      # keyboard input. The first key after a keymap change can also be lost.
       - run: target/debug/harness run foot --probe target/debug/probe --out harness-out
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

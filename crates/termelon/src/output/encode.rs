@@ -1,15 +1,17 @@
-//! The encoder, which turns the changes of a frame into one packet of bytes.
+//! Encodes the changes in a frame as one packet of bytes.
 //!
-//! The packet of a frame that changed cells begins a synchronized update, hides the cursor, writes
-//! the runs, resets the pen, places and shows the cursor, and ends the update. A frame that changed
-//! no cell writes only what the cursor needs, and nothing when it stays as it was.
+//! When cells change, the encoder hides the cursor, writes the runs, resets the pen, and restores
+//! the requested cursor state. It wraps these operations in a synchronized update if supported.
+//! If only the cursor changes, the encoder writes just the cursor commands. An unchanged frame
+//! needs no bytes.
 //!
-//! Moves take the shortest form from where the terminal's cursor is: none, `CR`, `CSI n C`,
-//! `CSI n G` or `CSI row ; col H`. Styles change by the fewest SGR parameters from the pen the
-//! terminal has, or by SGR 0 and the whole style when that's shorter, and no SGR is ever empty. A
-//! run whose row ends in cells that look blank erases them with `CSI K`. After a cell whose width
-//! terminals disagree on, the next cell is placed absolutely, so a terminal that measures it
-//! differently misdraws that cell alone.
+//! For each move the encoder chooses the shortest option from the current position. It can stay
+//! put or send `CR`, `CSI n C`, `CSI n G`, or `CSI row ; col H`. If terminals disagree on a
+//! cell's width, absolute positioning of the next cell confines any error to the first cell.
+//!
+//! The encoder changes styles with the fewest SGR parameters it can. If a reset followed by the
+//! full style is shorter, it uses SGR 0 first. Every SGR has at least one parameter. `CSI K`
+//! erases trailing blank cells.
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -41,7 +43,7 @@ struct Pen {
     fg: Color,
     bg: Color,
     underline_color: Color,
-    /// The modifiers other than [`Modifier::UNDERLINED`], which `underline` holds.
+    /// All modifiers except [`Modifier::UNDERLINED`]. `underline` stores that separately.
     modifier: Modifier,
     underline: Option<UnderlineStyle>,
 }
@@ -87,8 +89,7 @@ impl Allowed {
     }
 }
 
-/// Turns frames into packets. It keeps what the terminal shows besides the cells, which is where
-/// its cursor is, its shape and visibility, and the pen.
+/// A frame encoder. Tracks cursor position, shape, and visibility as well as the current pen.
 #[derive(Debug)]
 pub(crate) struct Encoder {
     /// The row of the terminal's cursor, `None` when unknown.
@@ -136,9 +137,8 @@ impl Encoder {
         }
     }
 
-    /// Makes the next frame a full redraw, which clears the screen, writes every cell that isn't
-    /// blank and sends the cursor's state and the pen again, since a screen that needs redrawing
-    /// may have lost them.
+    /// Forces a full redraw on the next frame. Clears the screen and writes all nonblank cells.
+    /// The terminal may have lost its cursor and pen state, so the encoder sends both again.
     pub(crate) fn redraw(&mut self) {
         self.redraw = true;
         self.row = None;
@@ -148,7 +148,7 @@ impl Encoder {
         self.pen = None;
     }
 
-    /// Turns on looking for rows that moved, which the terminal then scrolls itself.
+    /// Enables detection of rows that the terminal can scroll instead of redrawing them.
     #[cfg_attr(
         not(any(test, feature = "unstable-encoder")),
         expect(
@@ -173,9 +173,9 @@ impl Encoder {
         self.frame(prev, next, None, cursor, caps, out)
     }
 
-    /// The partial frame. It compares `before` and `after` inside `regions` only, with the cells
-    /// outside them that writes under `after`'s clip changed, and `before` may hold anything
-    /// elsewhere.
+    /// Encodes a partial frame. Compares `before` and `after` inside `regions` and in cells
+    /// outside them that clipped writes changed in `after`. The rest of `before` may contain
+    /// anything.
     pub(crate) fn encode_regions(
         &mut self,
         before: &Buffer,
@@ -248,8 +248,8 @@ impl Encoder {
                 self.visible = Some(false);
             }
             if full {
-                // Where erasing fills with the background, the screen is cleared to the one most
-                // spaces have, which they then needn't be written in.
+                // If erasing uses the background colour, clear to the most common background
+                // among spaces to avoid writing those spaces individually.
                 let pen = Pen {
                     bg: self.lowering.lower(fill, allowed.depth),
                     ..Pen::DEFAULT
@@ -307,8 +307,8 @@ impl Encoder {
         }
     }
 
-    /// The columns of row `y` that `regions` cover, and `spill`, the columns outside them that
-    /// writes under a clip changed, sorted and joined, into `self.columns`.
+    /// Collects the columns of row `y` covered by `regions` in `self.columns`. Includes `spill`
+    /// for cells outside those regions that clipped writes changed. Sorts and merges the spans.
     fn region_columns(
         &mut self,
         area: Rect,
@@ -346,9 +346,9 @@ impl Encoder {
             .truncate(kept + usize::from(!self.columns.is_empty()));
     }
 
-    /// Scrolls rows of the terminal as `scroll` says, with delete line (`CSI n M`) or insert
-    /// line (`CSI n L`) inside a scroll region, and the background reset first, so
-    /// terminals that fill new rows with the pen's background and those that don't agree.
+    /// Scrolls inside a scroll region with delete line (`CSI n M`) or insert line (`CSI n L`).
+    /// Resets the background first so new rows look the same whether or not the terminal fills
+    /// them with the pen's background.
     fn write_scroll(&mut self, scroll: Scroll, area: Rect, allowed: Allowed, out: &mut Vec<u8>) {
         self.set_pen(Pen::DEFAULT, allowed, out);
         let top = usize::from(area.y) + scroll.top;
@@ -358,10 +358,10 @@ impl Encoder {
         out.push(b';');
         push_number(out, bottom);
         out.push(b'r');
-        // Setting the region and resetting it put the cursor home in a VT100, but the encoder
-        // doesn't count on it, so it places the cursor itself after each. Deleting or inserting
-        // lines at the region's top moves the rows below within the region, which every VT102
-        // descendant does, the Linux console too, which has no CSI S or T.
+        // Setting or resetting a scroll region sends the cursor home on a VT100. Position the
+        // cursor explicitly after each operation instead of assuming that behaviour. Inserting or
+        // deleting lines at the top moves the rows below within the region. This works on VT102
+        // descendants including the Linux console, even without CSI S or T.
         self.row = None;
         self.col = None;
         self.move_to(0, u16::try_from(top).unwrap_or(u16::MAX), false, out);
@@ -375,9 +375,9 @@ impl Encoder {
         self.col = None;
     }
 
-    /// Writes one run, or erases with `CSI K` its part in the row's `tail` of spaces that can be
-    /// erased. Returns the cells written, whether it erased the rest of the row, and the column it
-    /// wrote up to, which an uncertain width can take past the run's end.
+    /// Writes one run. Uses `CSI K` for any part in the erasable `tail` of spaces. Returns the
+    /// number of cells written, whether it erased the rest of the row, and the column reached. An
+    /// uncertain width can take that column past the end of the run.
     fn write_run(
         &mut self,
         next: &Buffer,
@@ -427,8 +427,8 @@ impl Encoder {
                 x = run.end;
                 break;
             }
-            // A plain ASCII character in the style of the cell just written, where the cursor
-            // is, only needs its byte.
+            // A plain ASCII character needs only one byte if the pen and cursor are already in
+            // place.
             let abs_x = column(area, x);
             if let [byte @ 0x20..=0x7E] = cell.inline_bytes()
                 && plain_after == Some(x)
@@ -523,8 +523,8 @@ impl Encoder {
         (cells, after)
     }
 
-    /// Writes the unit at column `x` of `unit`'s row, moving the cursor there first, absolutely
-    /// when `absolute` says so. Returns its width.
+    /// Moves the cursor to column `x` of `unit`'s row and writes the unit there. Uses absolute
+    /// positioning if `absolute` is set. Returns the width in cells.
     fn write_unit(
         &mut self,
         next: &Buffer,
@@ -734,7 +734,7 @@ impl Encoder {
     }
 }
 
-/// Where a run is being written: its row and the link open.
+/// The current row and open link for a run.
 struct Unit<'a> {
     row: &'a [Cell],
     y: u16,
@@ -792,9 +792,8 @@ impl Tail {
         background: Color::Reset,
     };
 
-    /// The spaces of one background that end `row`, a row of `next`, which show only their
-    /// background. Only the default background counts unless erasing fills with the pen's,
-    /// `bce`.
+    /// Finds trailing spaces in `row` of `next` that show only the same background colour. Only
+    /// the default background qualifies unless `bce` allows erasing with the pen's background.
     fn of(next: &Buffer, row: &[Cell], bce: bool) -> Self {
         let Some(background) = row.last().and_then(|c| next.bare_background(c)) else {
             return Self::NONE;
@@ -831,9 +830,9 @@ fn common_background(buffer: &Buffer) -> Color {
         .map_or(Color::Reset, |&(c, _)| c)
 }
 
-/// Opens a hyperlink to `url` with an id from its address, so it's the same link in every frame
-/// and across rows. Returns whether one is open, which it isn't when there's no address or it
-/// holds a control character, which would end the sequence early.
+/// Opens a hyperlink with an ID derived from `url` so the link stays the same across rows and
+/// frames. Returns `false` if the URL is missing, empty, or contains an ASCII control character
+/// that could interrupt the sequence.
 fn open_link(url: Option<&str>, out: &mut Vec<u8>) -> bool {
     let Some(url) = url.filter(|u| !u.is_empty() && !u.bytes().any(|b| b < 0x20 || b == 0x7f))
     else {
@@ -958,8 +957,9 @@ fn push_underline(params: &mut Vec<u8>, shape: UnderlineStyle, allowed: Allowed)
     }
 }
 
-/// A colour for the text (`base` 30), the background (40) or the underline (50). The named colours
-/// use 30 to 37 and 90 to 97, or 40 to 47 and 100 to 107, which every terminal knows.
+/// Encodes a colour for text (`base` 30), the background (40), or the underline (50). Named
+/// colours use the standard ranges 30 to 37 and 90 to 97 for text or 40 to 47 and 100 to 107 for
+/// the background.
 fn push_color(params: &mut Vec<u8>, color: Color, base: usize) {
     match (color, ansi_index(color)) {
         (Color::Reset, _) => param(params, base + 9),
@@ -986,9 +986,9 @@ fn push_color(params: &mut Vec<u8>, color: Color, base: usize) {
     }
 }
 
-/// The parameters that take the pen from `from` to `to`, and whether any turns something off.
-/// Turning off bold or dim takes 22, which turns off both, so the other comes back after it, and
-/// the blinks share 25 the same way.
+/// Computes the SGR parameters to change the pen from `from` to `to` and reports whether any
+/// parameter turns a setting off. SGR 22 disables both bold and dim. To disable just one, restore
+/// the other afterwards. The blink modes share SGR 25 in the same way.
 fn push_delta(from: Pen, to: Pen, allowed: Allowed, params: &mut Vec<u8>) -> bool {
     let off = from.modifier - to.modifier;
     let mut on = to.modifier - from.modifier;
@@ -1042,7 +1042,7 @@ fn push_delta(from: Pen, to: Pen, allowed: Allowed, params: &mut Vec<u8>) -> boo
             && from.underline_color != Color::Reset)
 }
 
-/// The parameters that set `pen` from SGR 0, which always has the 0, so it's never empty.
+/// Sets `pen` from a reset state. Always includes SGR 0 so the parameter list can't be empty.
 fn push_reset_form(pen: Pen, allowed: Allowed, params: &mut Vec<u8>) {
     param(params, 0);
     push_modifiers_on(params, pen.modifier);

@@ -1,5 +1,5 @@
-//! Screens that look like Arko's. A transcript fills the top, then a rule, the status line, the input
-//! box between two rules, and the colours are Arko's default theme painted over every cell.
+//! Screens modelled on Arko's default theme. A transcript fills the top. Below it are a rule, a
+//! status line, and an input box between two rules. Every cell uses the theme colours.
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -244,7 +244,7 @@ fn mix(from: Color, to: Color, amount: f64) -> Color {
     Color::Rgb(channel(r1, r2), channel(g1, g2), channel(b1, b2))
 }
 
-/// `seconds` as a clock, like `14s`, `2m14s`, `1h02m`.
+/// Formats elapsed time as `14s`, `2m14s`, or `1h02m`.
 pub(crate) fn clock(seconds: u64) -> String {
     match seconds {
         0..=59 => format!("{seconds}s"),
@@ -593,7 +593,8 @@ mod tests {
     fn the_screen_stacks_transcript_rule_status_and_input() {
         let screen = sample(30);
         let frame = screen.draw();
-        // 12 rows: seven of transcript, a rule, the status, and the input box between two rules.
+        // The 12 rows hold seven transcript rows, a rule, the status line, and an input box
+        // between two rules.
         let texts: Vec<String> = (0..12).map(|y| frame.row_text(y)).collect();
         assert_eq!(texts[0], "  line 23");
         assert_eq!(texts[6], "  line 29");

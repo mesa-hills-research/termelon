@@ -1,5 +1,5 @@
-//! Tests of the Windows layer against a console played in memory, which run on every system, and
-//! tests that need a real console, which run on Windows with `--ignored`.
+//! Tests with an in-memory Windows console run on every platform. Tests that need a real console
+//! run on Windows with `--ignored`.
 
 use std::collections::VecDeque;
 use std::io::{self, Write};
@@ -37,8 +37,7 @@ mod record;
 
 const LONG: Duration = Duration::from_secs(5);
 
-/// A console in memory: its modes and window, the records waiting in its input, and
-/// what was written to it.
+/// An in-memory console with modes, a window, pending input records, and recorded output.
 #[derive(Debug, Default)]
 pub(crate) struct Fake {
     state: Mutex<State>,
@@ -344,7 +343,7 @@ fn modes_are_set_and_given_back_exactly() {
     assert_eq!(modes.saved(), before);
     let set = fake.saved();
     assert_eq!(set.output, OUTPUT_MODE);
-    // No line input, echo or processed input, so keys and Ctrl+C arrive as they're typed.
+    // No line input, echo, or processed input, so keys and Ctrl+C arrive as they're typed.
     assert_eq!(
         set.input,
         ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | ENABLE_QUICK_EDIT_MODE
@@ -537,8 +536,8 @@ fn focus_records_count_only_once_asked_for() {
     assert_eq!(next(&shared), Event::FocusGained);
 }
 
-/// In virtual terminal input mode, the records' characters are bytes, so sequences decode as on
-/// Unix, across records and reads, replies never become keys, and a lone ESC is Esc once no more
+/// In virtual terminal input mode, each character carries a byte. Sequences decode across records
+/// and reads as on Unix. Replies never become keystrokes. A lone ESC becomes Esc once no more
 /// input is ready.
 #[test]
 fn vt_input_decodes_the_bytes_the_records_carry() {
@@ -955,9 +954,9 @@ fn reply_records(reply: &str, virtual_key: u16) -> Vec<InputRecord> {
         .collect()
 }
 
-/// In records mode, a reply that comes after the probe stopped waiting decodes as a reply and is
-/// dropped, never as keys, whether its ESC comes with `VK_ESCAPE` or with no virtual key, and
-/// across reads. A real Esc press, alone in its batch, is Esc.
+/// In records mode, a reply that arrives after the probe stops waiting must be discarded rather
+/// than decoded as keys. This holds across reads whether ESC has `VK_ESCAPE` or no virtual key.
+/// An Esc press alone in its batch still decodes as Esc.
 #[test]
 fn late_replies_in_records_mode_never_become_keys() {
     let fake = Fake::new();
@@ -1005,10 +1004,9 @@ fn keys_typed_during_the_probe_are_the_same_keys_afterwards() {
     assert_eq!(next(&shared), key(KeyCode::Enter, KeyModifiers::SHIFT));
 }
 
-/// What a terminal left unfinished, then silence, is given up on, so what's typed next is itself.
-/// A paste whose end never comes is delivered as it stands. (The reader's second starts when it
-/// reads, which on a busy machine can be well after the records came, so the test waits for the
-/// paste rather than for a second.)
+/// After a pause, deliver any unterminated paste and discard other unfinished input so later keys
+/// decode normally. Wait for the paste instead of sleeping for a second. The timeout starts when
+/// the reader reads the records, possibly well after they arrive on a busy machine.
 #[test]
 fn held_input_is_given_up_on_after_silence() {
     let fake = Fake::new();
@@ -1022,8 +1020,8 @@ fn held_input_is_given_up_on_after_silence() {
     assert_eq!(next(&shared), key(KeyCode::Char('a'), KeyModifiers::NONE));
 }
 
-/// Key records as the console tests print them, such as `K+12:38:0000:0002`, a key's press (`+`)
-/// or release (`-`), then its virtual key, scan code, UTF-16 unit and control key state in hex.
+/// Parses console test records like `K+12:38:0000:0002`. After `K`, `+` means press and `-` means
+/// release. The hex fields give the virtual key, scan code, UTF-16 unit, and control key state.
 fn recorded(text: &str) -> Vec<InputRecord> {
     text.split_whitespace()
         .map(|record| {
@@ -1048,10 +1046,10 @@ fn recorded(text: &str) -> Vec<InputRecord> {
         .collect()
 }
 
-/// The system's pseudoconsole delivers a character its keyboard layout has no key for as an Alt
-/// code, Alt held while digits are typed on the keypad, with the character on Alt's release. It
-/// does so in either input mode, and either mode takes it as that character. (The records are
-/// what Windows Server 2025's pseudoconsole gave for U+1F600 sent by its terminal.)
+/// For characters missing from its keyboard layout, the system pseudoconsole sends an Alt code.
+/// It holds Alt while typing keypad digits and sends the character on Alt release. Both modes
+/// must decode that character. The records come from sending U+1F600 to the Windows Server 2025
+/// pseudoconsole.
 #[test]
 fn an_alt_code_from_a_pseudoconsole_is_its_character_in_either_mode() {
     let emoji = recorded(
@@ -1074,11 +1072,10 @@ fn an_alt_code_from_a_pseudoconsole_is_its_character_in_either_mode() {
     }
 }
 
-/// The system's pseudoconsole answers DA1 itself and passes the queries it doesn't know on to its
-/// terminal, whose answers come after DA1's. Waiting for the input to settle after DA1 keeps them
-/// as replies, rather than leaving them to records mode, where that pseudoconsole turns the end
-/// of an XTVERSION reply into Alt+\. (The characters are what Windows Server 2025's
-/// pseudoconsole gave for the probe's queries, with `termelon-vt` as its terminal.)
+/// The system pseudoconsole answers DA1 itself and forwards unfamiliar queries to its terminal.
+/// Those replies follow DA1. Wait for input to settle before switching back to records mode.
+/// Otherwise the pseudoconsole turns the end of an XTVERSION reply into Alt+\. This input comes
+/// from a Windows Server 2025 pseudoconsole with `termelon-vt` answering the probe.
 #[test]
 fn the_terminal_s_answers_after_a_pseudoconsole_s_da1_are_replies() {
     use crate::caps::probe::is_end;
@@ -1181,9 +1178,9 @@ fn a_console_control_event_gives_the_console_back() {
     assert!(screen.close(b"", LONG));
 }
 
-/// The tests that need a real console, which settle how Windows consoles behave.
-/// They run on a Windows runner with `cargo test -- --ignored`, under conhost and under Windows
-/// Terminal, and with the system's pseudoconsole and the one Windows Terminal ships.
+/// Run real console tests with `cargo test -- --ignored` on a Windows runner. They cover conhost,
+/// Windows Terminal, the system pseudoconsole, and the pseudoconsole bundled with Windows
+/// Terminal.
 #[cfg(windows)]
 mod real {
     use super::*;
@@ -1225,7 +1222,7 @@ mod real {
         })
     }
 
-    /// One program on a real console. Shift+Enter, a click and a focus change put into the input
+    /// One program on a real console. Shift+Enter, a click, and a focus change put into the input
     /// buffer come out as events, and closing gives the console back as it was found, its code
     /// pages untouched.
     #[test]
@@ -1237,9 +1234,8 @@ mod real {
         screen.enable(&enabled()).unwrap();
         let shift = 0x10;
         let top = u16::try_from(probe.window().unwrap().top).unwrap_or(0);
-        // (A console window sends records of its own, focus as it gains and loses it and mouse
-        // moves for the pointer over it, so each step types its records and waits for the event
-        // it looks for, past any others.)
+        // Focus changes and mouse movement generate extra records. Each step must wait for the
+        // expected event and skip unrelated records.
         let typed = |records: &[InputRecord], wanted: &dyn Fn(&Event) -> bool| {
             write_input(&conin(), records).unwrap();
             let mut seen = Vec::new();
@@ -1323,10 +1319,10 @@ mod real {
         assert_eq!(found(&probe), before);
     }
 
-    /// UTF-8 the writer gets in pieces that end inside characters reaches the screen whole, as
-    /// UTF-16 through `WriteConsoleW`, whatever the code page. `ReadConsoleOutputCharacterW` gives
-    /// a wide character once for its two cells, and U+FFFD for one outside the BMP, so the emoji
-    /// reads back as one U+FFFD, where halves written apart would be two.
+    /// The writer must reassemble UTF-8 characters split across writes before passing UTF-16 to
+    /// `WriteConsoleW` regardless of the code page. `ReadConsoleOutputCharacterW` returns a wide
+    /// character once for its two cells and U+FFFD for characters outside the BMP. Expect one
+    /// U+FFFD for the emoji. Writing the halves separately would give two.
     #[test]
     #[ignore = "needs a real console"]
     fn split_utf8_reaches_the_screen_whole() {
@@ -1353,10 +1349,9 @@ mod real {
         assert_eq!(shown.get(3), Some(&'x'), "{shown:?}");
     }
 
-    /// Spike S2: what the console delivers for the probe's queries in each input mode. In virtual
-    /// terminal input mode the replies decode as replies, and in records mode they come as
-    /// records the reader takes for bytes, so none becomes a key. It prints how each reply's ESC
-    /// came (its virtual key), to keep a record of it.
+    /// Checks probe replies in both input modes. In records mode the reader decodes the records
+    /// as bytes, so replies stay replies in either mode. Prints the virtual key for each reply's
+    /// ESC.
     #[test]
     #[ignore = "needs a real console"]
     fn the_probe_s_replies_never_become_keys() {

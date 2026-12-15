@@ -1,9 +1,9 @@
-//! Taking the terminal and giving it back, once, in every way a program can end.
+//! Restores the terminal once on shutdown.
 //!
-//! The packet that takes the terminal and the reset that gives it back are built from one
-//! [`Enabled`], so the reset undoes exactly what was done. A [`RestoreHandle`] gives the terminal
-//! back from any thread, and [`install_panic_hook`] does it before a panic's message prints. On
-//! Unix, [`Screen`](screen::Screen) holds the terminal while a program has it, and suspends it.
+//! Setup and reset packets use the same [`Enabled`] settings so the reset can undo what setup
+//! did. A [`RestoreHandle`] can restore the terminal from any thread. [`install_panic_hook`]
+//! restores it before printing a panic message. On Unix, [`Screen`](screen::Screen) manages the
+//! terminal and handles suspension.
 
 use std::fmt;
 use std::io::Write;
@@ -18,8 +18,7 @@ use crate::output::writer::{
 };
 use crate::terminal::MouseMode;
 
-/// How long giving the terminal back waits for the terminal to take the reset, before what comes
-/// next (a panic's message, the end of the process).
+/// Time to wait for the reset before printing a panic message or ending the process.
 pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 /// What a program turns on while it has the terminal.
@@ -27,8 +26,8 @@ pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(1);
 pub(crate) struct Enabled {
     /// The alternate screen, mode 1049.
     pub(crate) alternate_screen: bool,
-    /// The screen is cleared when the program takes it and when it gives it back, where there's no
-    /// alternate screen to leave it untouched.
+    /// Whether to clear the screen on entry and exit when there's no alternate screen to preserve
+    /// the original contents.
     pub(crate) clear: bool,
     pub(crate) mouse: MouseMode,
     /// Focus reports, mode 1004.
@@ -119,7 +118,7 @@ pub(crate) fn mouse_switch(from: MouseMode, to: MouseMode) -> Vec<u8> {
     out
 }
 
-/// Of two mouse modes, the one that turns more reports on, which turns the other's on too.
+/// Returns the mouse mode that includes all reports enabled by either mode.
 fn widest(a: MouseMode, b: MouseMode) -> MouseMode {
     let rank = |mode| match mode {
         MouseMode::Off => 0,
@@ -130,11 +129,12 @@ fn widest(a: MouseMode, b: MouseMode) -> MouseMode {
 }
 
 impl Enabled {
-    /// What `self` and `later` turned on between them, which the reset turns off. A mode a
-    /// program turned off since stays in it until the end, since what turned it off may never
-    /// reach the terminal (closing drops what waits), and turning it off twice changes nothing.
-    /// The background a program set is `later`'s. The stacks, the keyboard flags and the title,
-    /// are pushed once at open and stay as they were then.
+    /// Combines the settings that the reset must undo. Keep modes even if the program disabled
+    /// them later. Closing drops queued output, so the disable command might never reach the
+    /// terminal. Sending it twice is harmless.
+    ///
+    /// Use the most recent background setting. The program pushes the keyboard flags and title
+    /// only once at open.
     pub(crate) fn union(&self, later: &Enabled) -> Enabled {
         Enabled {
             alternate_screen: self.alternate_screen || later.alternate_screen,
@@ -166,9 +166,9 @@ impl Enabled {
         modes
     }
 
-    /// What takes the terminal. It saves the title, enters the alternate screen, hides the cursor
-    /// until a frame shows it, turns autowrap off so the last column never scrolls, then the
-    /// reports, the keyboard flags and the background.
+    /// Builds the setup packet. When requested, save the title and enter the alternate screen.
+    /// Hide the cursor until a frame shows it and disable autowrap so the last column can't
+    /// scroll the screen. Then set the requested reports, keyboard flags, and background.
     pub(crate) fn setup(&self) -> Vec<u8> {
         let mut out = Vec::new();
         if self.save_title {
@@ -196,9 +196,8 @@ impl Enabled {
         out
     }
 
-    /// What takes the terminal after `done` took it, which is [`setup`](Self::setup) without
-    /// entering the alternate screen again, since entering it twice loses the main screen's
-    /// cursor.
+    /// Builds the rest of [`setup`](Self::setup) after `done`. Entering the alternate screen
+    /// twice loses the main screen's cursor, so skip that step if `done` already entered it.
     pub(crate) fn setup_after(&self, done: &Enabled) -> Vec<u8> {
         let mut rest = self.clone();
         if done.alternate_screen {
@@ -207,10 +206,10 @@ impl Enabled {
         rest.setup()
     }
 
-    /// What gives the terminal back. It ends a synchronized update a frame left open, puts the
-    /// background back, pops the keyboard flags, turns the reports off, resets the pen and any
-    /// open hyperlink, turns autowrap back on, leaves the alternate screen, shows the cursor with
-    /// its default shape and puts the title back.
+    /// Builds the reset packet. End any unfinished synchronized update, restore the background,
+    /// pop the keyboard flags, and disable reports. Reset the pen, close any hyperlink, and
+    /// re-enable autowrap. Leave the alternate screen, show the cursor in its default shape, and
+    /// restore the title.
     pub(crate) fn reset(&self) -> Vec<u8> {
         let mut out = b"\x1b[?2026l".to_vec();
         if let Some(background) = self.background {
@@ -306,12 +305,12 @@ impl RestoreHandle {
         }
     }
 
-    /// Gives the terminal back now, without waiting for the writer, for a program about to end.
+    /// Restores the terminal without waiting for the writer when the program is about to exit.
     ///
-    /// It writes CAN and ST, which end an escape sequence or a string that a write left half done,
-    /// then the reset, from a thread of its own, waits at most `timeout` for them, and puts the terminal's
-    /// modes back as the program found them. Returns whether the reset reached the terminal, from
-    /// this call or an earlier one. Once the terminal was given back, it writes nothing more.
+    /// A separate thread writes CAN and ST to terminate an unfinished escape sequence or string,
+    /// then sends the reset. This call waits up to `timeout` for the write and restores the
+    /// original terminal modes. Returns whether this call or an earlier one delivered the reset.
+    /// Once the terminal is restored, further calls write nothing.
     pub fn restore_now(&self, timeout: Duration) -> bool {
         let written = self.reset_directly(timeout);
         self.restore_modes();
@@ -397,24 +396,23 @@ pub(crate) fn unregister(handle: &RestoreHandle) {
     }
 }
 
-/// Whether the current thread is one of the library's writer threads, which write to the terminal.
+/// Checks whether the current thread is one of the library's terminal writers.
 ///
-/// A program with a panic hook of its own uses it to tell a panic on the writer's thread, which
-/// can't give the terminal back through the writer, from one elsewhere, and calls
-/// [`RestoreHandle::restore_now`] there, which writes the reset without the writer.
+/// A custom panic hook can use this check to handle a panic on the writer thread. Call
+/// [`RestoreHandle::restore_now`] there to send the reset without relying on the writer.
 pub fn is_writer_thread() -> bool {
     writer::on_writer_thread()
 }
 
-/// Makes a panic give the terminal back before its message prints, so the message shows on the
-/// main screen, in the modes the program found.
+/// Restores the terminal before printing a panic message so the message appears on the main
+/// screen in the original modes.
 ///
-/// It chains the hook already set. A panic on the main thread or on the thread that draws gives the
-/// terminal back through the writer, waiting at most a second for it, and one on the writer's own
-/// thread writes the reset without it. A panic on any other thread leaves the terminal to the
-/// program. Calling it again does nothing.
+/// On the main or drawing thread, the hook waits up to a second for the writer to restore the
+/// terminal. On the writer thread, it sends the reset directly. A panic on any other thread
+/// leaves the program in control of the terminal.
 ///
-/// A program with rules of its own for which panics end it builds its hook on [`RestoreHandle`]
+/// The hook then calls the previous hook. Repeated installations have no effect. If your program
+/// uses different rules to decide which panics end it, build a hook with [`RestoreHandle`]
 /// instead.
 pub fn install_panic_hook() {
     static INSTALLED: Once = Once::new();
@@ -430,15 +428,15 @@ pub fn install_panic_hook() {
 /// What a panic ends, and so how it gives the terminal back.
 #[derive(Debug, PartialEq, Eq)]
 enum Ends {
-    /// The program, on the thread that draws or the main thread, whose panic ends the process.
+    /// A panic on the drawing or main thread ends the program.
     Program,
-    /// The writer, which can't give the terminal back itself.
+    /// A panic on the writer thread requires a direct reset.
     Writer,
     /// Nothing the terminal needs.
     Nothing,
 }
 
-/// What a panic on `thread`, named `name`, ends, where `writer` writes and `drawing` draws.
+/// Determines how to restore the terminal after a panic on `thread`.
 fn panic_ends(
     thread: ThreadId,
     name: Option<&str>,
@@ -509,7 +507,7 @@ pub(crate) mod screen {
     /// group is orphaned never gets it, and the suspend then returns.
     const STOP_START: Duration = Duration::from_millis(250);
 
-    /// The terminal while a program has it, with its writer, its reader and its modes.
+    /// The terminal while a program has it, with its writer, its reader, and its modes.
     #[derive(Debug)]
     pub(crate) struct Screen {
         session: Arc<Session>,
@@ -528,24 +526,23 @@ pub(crate) mod screen {
         modes: Arc<Modes>,
         /// What takes the terminal, sent again when the program runs again after a stop.
         setup: Mutex<Vec<u8>>,
-        /// Everything turned on since the terminal was taken, which the reset turns off
+        /// Settings that the reset must undo, including modes disabled since opening
         /// ([`Enabled::union`]).
         undo: Mutex<Enabled>,
     }
 
     impl Session {
-        /// Gives the terminal back until [`take_back`](Self::take_back), with the program's output
-        /// still open.
+        /// Releases the terminal until [`take_back`](Self::take_back) without closing program
+        /// output.
         fn give_back_for_now(&self) -> io::Result<()> {
             self.writer.send(self.writer.reset().to_vec())?;
             let _ = self.writer.wait(self.writer.ticket(), CLOSE_WAIT);
             self.modes.restore()
         }
 
-        /// Takes the terminal back, after something else had it, and makes the next frame a full
-        /// redraw. With `reset`, the reset goes first, for a terminal something else stopped,
-        /// which still has what the program turned on, so pushing it again doesn't grow the title
-        /// and keyboard stacks.
+        /// Reacquires the terminal and forces a full redraw on the next frame. If something else
+        /// stopped the process, the terminal can still have the program's settings. Pass `reset`
+        /// to undo them first so setup doesn't push extra title and keyboard stack entries.
         fn take_back(&self, reset: bool) -> io::Result<()> {
             self.modes.apply_raw()?;
             let mut packet = if reset {
@@ -610,12 +607,13 @@ pub(crate) mod screen {
     }
 
     impl Screen {
-        /// Takes the terminal `tty`. It puts it in raw mode, starts the writer, then starts the
-        /// reader, whose decoder `decoder` makes from the byte Backspace sends, and which learns of
-        /// signals through `signals`. A panic gives the terminal back from now on, where
-        /// [`install_panic_hook`](super::install_panic_hook) was called, and a writer that fails
-        /// ends the events. [`enable`](Self::enable) then turns on what the program uses. When it
-        /// fails, the terminal is as it was.
+        /// Puts `tty` in raw mode and starts the writer followed by the reader. Calls `decoder`
+        /// with the Backspace byte to build the reader's decoder. The reader gets notifications
+        /// through `signals`. Writer failure ends the event stream.
+        ///
+        /// If [`install_panic_hook`](super::install_panic_hook) was called, panic handling now
+        /// covers this terminal. Call [`enable`](Self::enable) to turn on the requested features.
+        /// On failure, the terminal retains its original settings.
         pub(crate) fn open_with<D: Decode>(
             tty: Tty,
             decoder: impl FnOnce(u8) -> D,
@@ -748,8 +746,8 @@ pub(crate) mod screen {
             Ok(())
         }
 
-        /// Makes `enabled` what a resume turns on again, and adds it to what the reset undoes,
-        /// which keeps what was turned off since. The program sends what turns the change on.
+        /// Sets the modes to enable on resume and updates the reset to cover both new and
+        /// previously enabled modes. The program sends the commands that apply the change.
         pub(crate) fn set_enabled(&self, enabled: &Enabled) {
             let reset = {
                 let mut undo = lock(&self.session.undo);
@@ -760,12 +758,14 @@ pub(crate) mod screen {
             *lock(&self.session.setup) = enabled.setup();
         }
 
-        /// Suspends the program as Ctrl+Z does in a shell. It sends SIGTSTP to the process's
-        /// group, and the reader takes it as it takes one from outside: it gives the terminal
-        /// back, stops the process, and when the process runs again takes the terminal back and
-        /// queues [`Event::Resumed`], and the next frame redraws everything. This returns once
-        /// that's done, or at once when the stop never came, as in a group the shell no longer
-        /// leads. Fails when the signal couldn't be sent.
+        /// Suspends the program like Ctrl+Z in a shell. Sends SIGTSTP to the process group. As
+        /// with an external SIGTSTP, the reader releases the terminal and stops the process. On
+        /// resume it reacquires the terminal and queues [`Event::Resumed`]. The next frame
+        /// redraws the whole screen.
+        ///
+        /// Returns after the reader handles the stop. If the reader doesn't start handling it
+        /// within `STOP_START`, the call can return without a stop. This can happen in an
+        /// orphaned process group. Returns an error if sending the signal fails.
         ///
         /// [`Event::Resumed`]: crate::event::Event::Resumed
         pub(crate) fn suspend(&self) -> io::Result<()> {
@@ -778,9 +778,9 @@ pub(crate) mod screen {
             Ok(())
         }
 
-        /// Gives the terminal back as closing does, without ending the program's output, and holds
-        /// the reader still, for running another program on the terminal, such as an editor, until
-        /// [`reacquire`](Self::reacquire).
+        /// Releases the terminal and pauses the reader until [`reacquire`](Self::reacquire). This
+        /// lets another program like an editor use the terminal without closing the original
+        /// program's output.
         pub(crate) fn release(&self) -> io::Result<()> {
             if let Some(reader) = &self.reader {
                 reader.park();
@@ -1151,8 +1151,8 @@ mod tests {
             (screen, resize, resume)
         }
 
-        /// Taking the terminal puts it in raw mode and sends the setup, keys come out as events,
-        /// and closing writes the reset, then the tail, and puts the modes back exactly.
+        /// Opening enters raw mode and sends the setup packet. Keystrokes arrive as events.
+        /// Closing sends the reset followed by the tail and restores the exact original modes.
         #[test]
         fn a_screen_takes_the_terminal_and_gives_it_back_exactly() {
             for (over_default, _) in BACKGROUNDS {
@@ -1180,10 +1180,10 @@ mod tests {
             }
         }
 
-        /// After a stop that something else ended, SIGCONT puts raw mode back, sends the reset and
-        /// then the setup, so the stacks the setup pushes don't grow, queues `Resumed`, and the
-        /// next frame redraws everything. A background the program put back is put back again
-        /// and not set.
+        /// After an external stop, SIGCONT restores raw mode and sends the reset before setup to
+        /// avoid growing the stacks. It queues `Resumed` and forces a full redraw on the next
+        /// frame. If the program already restored the background, restore it again rather than
+        /// setting a new one.
         #[test]
         fn sigcont_takes_the_terminal_back() {
             for (over_default, _) in BACKGROUNDS {
@@ -1314,9 +1314,8 @@ mod tests {
             }
         }
 
-        /// Suspending, or a SIGTSTP from outside, gives the terminal back while the process is
-        /// stopped, and once it runs again takes it back, queues one `Resumed` and asks for a full
-        /// redraw.
+        /// Either suspension or an external SIGTSTP releases the terminal while the process is
+        /// stopped. Resuming reacquires it, queues one `Resumed`, and requests a full redraw.
         #[test]
         fn a_stop_gives_the_terminal_back_until_the_process_runs_again() {
             use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};

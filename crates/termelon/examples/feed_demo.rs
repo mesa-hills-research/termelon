@@ -1,6 +1,6 @@
-//! A coding agent's transcript that never stops. Prompts come, "Working…" comes and goes, tools
-//! run and their output grows, replies stream word by word, and folds open and close. Scroll it
-//! while it streams, and switch between three ways of keeping the reader's place.
+//! A continuous simulation of a coding agent's transcript. Prompts arrive and "Working…" appears
+//! and disappears. Tools run and produce output, replies stream word by word, and folds open and
+//! close. Scroll during the session and switch between three ways of keeping your place.
 //!
 //! ```sh
 //! cargo run --release --example feed_demo
@@ -12,15 +12,15 @@
 //! | 1 | The place is the block at the top and a share of its height, rescaled when the block changes. Following pins the end to the last row, and reaching the bottom by any means follows again |
 //! | 2 | `FeedView`, following with the end on the last row |
 //! | 3 | `FeedView` with `set_gap_limit(3)`, so a shorter end leaves blank rows below it |
-//! | The wheel, ↑ and ↓, Page Up and Page Down | Scroll |
+//! | Wheel, ↑, ↓, Page Up, and Page Down | Scroll |
 //! | Home, End | Go to the start, or to the end and follow it |
 //! | + and −, Space | Stream faster or slower, and pause it |
 //! | r | Count again |
 //! | q, Ctrl+C | Quit |
 //!
-//! The status line counts the frames where text moved under the reader without their input, the
-//! row at the top while scrolled up and any row moving down while following, for each mode. Those
-//! rows flash for 300 ms. The row above it suggests what to try.
+//! For each mode, the status line counts frames where text moves without reader input. While
+//! scrolled up, watch the top row. While following, count any row that moves down. Affected rows
+//! flash for 300 ms. The row above the status line suggests what to try.
 //!
 //! The session is the same in every mode, and switching keeps the row at the top. Mode 1 writes
 //! every row that changed, and modes 2 and 3 scroll a region of rows where the terminal can.
@@ -105,13 +105,13 @@ enum Kind {
     Working,
 }
 
-/// A line of an item's source, with an id that stays with it, which marks name.
+/// A source line with a stable ID for marks.
 struct Line {
     id: u64,
     text: String,
 }
 
-/// An item, its lines, and for a tool its output, which shows when the fold is open.
+/// A transcript item. Tool output is visible when the fold is open.
 struct Item {
     kind: Kind,
     head: Vec<Line>,
@@ -119,7 +119,7 @@ struct Item {
     open: bool,
 }
 
-/// A row as drawn, with the line it shows and the byte of the line it starts at.
+/// A rendered row with its source line and starting byte offset in that line.
 struct Row {
     text: String,
     line: u64,
@@ -137,7 +137,8 @@ struct Doc {
     next_line: u64,
 }
 
-/// `text` wrapped at `width` columns between words, each row with the byte it starts at.
+/// Wraps `text` at word boundaries to `width` columns and records each row's starting byte
+/// offset.
 fn wrap(text: &str, width: usize) -> Vec<(usize, String)> {
     let width = width.max(1);
     let mut rows = Vec::new();
@@ -568,13 +569,13 @@ impl Session {
         }
     }
 
-    /// A few more words of the reply, now and then a burst, a new paragraph, or a bold phrase
-    /// whose marker closes, which re-wraps it shorter.
+    /// Adds a few words to the reply. Sometimes a burst arrives, a new paragraph starts, or a bold
+    /// phrase closes and wraps onto fewer rows.
     fn stream(&mut self, words: u32) {
         let Some((key, bold)) = self.reply else {
             return;
         };
-        // A long reply now and then shows a code block, which comes a line or a few at a time.
+        // A long reply can include a code block that arrives a few lines at a time.
         if self.code > 0 || (bold.is_none() && words > 300 && self.rng.chance(4)) {
             self.stream_code(key, words);
             return;
@@ -829,8 +830,7 @@ impl Mode {
     }
 }
 
-/// A row of text on screen, as its item, its line, the byte of the line the row starts at, and
-/// the screen row it's on.
+/// A visible row identified by item, line, starting byte offset in the line, and row on screen.
 #[derive(Clone, Copy)]
 struct Seen {
     key: u64,
@@ -858,7 +858,7 @@ struct Watch {
     /// For each mode, the ticks of the session it saw.
     ticks: [u64; 3],
     last: Option<Shown>,
-    /// The reader scrolled, switched or resized since the last frame.
+    /// The reader scrolled, switched, or resized since the last frame.
     input: bool,
     flashes: Vec<(Seen, std::time::Instant)>,
 }
@@ -946,7 +946,7 @@ impl Session {
         }
     }
 
-    /// Draws the transcript, a hint and the status line, and counts and highlights the text
+    /// Draws the transcript, a hint, and the status line, and counts and highlights the text
     /// that moved under the reader since the last frame.
     fn draw(&mut self, mode: Mode, watch: &mut Watch, status: &Status, buf: &mut Buffer) {
         let area = buf.area();
@@ -1170,8 +1170,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for _ in 0..HISTORY {
         session.step();
     }
-    // (It opens in the middle of a long reply, two screens of it shown, which the first thing to
-    // try needs.)
+    // Start midway through a long reply after two screens of text have arrived. The first
+    // exercise needs that much text.
     let screens = usize::from(size.height) * 2;
     for _ in 0..200_000 {
         if session.long_reply_streaming(screens) {

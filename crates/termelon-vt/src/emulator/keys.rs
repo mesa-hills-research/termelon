@@ -16,16 +16,14 @@ const ALL_KEYS: u8 = 8;
 const TEXT: u8 = 16;
 
 impl Emulator {
-    /// The bytes the terminal sends for a key press.
-    ///
-    /// They follow the kitty keyboard flags the program pushed, then modifyOtherKeys if it set
-    /// that, and the terminal's legacy encodings otherwise, which take application cursor keys
-    /// (mode 1) into account.
+    /// Returns the bytes the terminal sends for a key press. Uses the kitty keyboard flags set by
+    /// the program, then modifyOtherKeys if enabled. Otherwise uses the terminal's legacy
+    /// encoding and accounts for application cursor keys (mode 1).
     pub fn encode_key(&self, key: Key, mods: Mods) -> Vec<u8> {
         self.encode_key_event(key, mods, KeyKind::Press)
     }
 
-    /// The bytes the terminal sends for a key press, repeat or release. Without the kitty
+    /// The bytes the terminal sends for a key press, repeat, or release. Without the kitty
     /// protocol's flag 2, a repeat sends what a press does and a release sends nothing.
     pub fn encode_key_event(&self, key: Key, mods: Mods, kind: KeyKind) -> Vec<u8> {
         if self.profile.bound_keys.contains(&(key, mods)) {
@@ -62,9 +60,9 @@ impl Emulator {
         self.legacy_key(key, mods)
     }
 
-    /// The bytes the terminal sends for a mouse event, by the mouse modes the program set: none
-    /// without one, SGR reports with mode 1006, and X10 reports otherwise. An X10 report can't
-    /// hold a column or row past 222, so there it sends nothing.
+    /// Returns the bytes for a mouse event. With reporting enabled, mode 1006 selects SGR reports
+    /// and other configurations use X10. Returns no bytes if reporting is off or if an X10 report
+    /// would need a column or row above 222.
     pub fn encode_mouse(&self, mouse: Mouse) -> Vec<u8> {
         let reported = match (self.mouse, mouse.kind) {
             (MouseTracking::Off, _) => false,
@@ -222,11 +220,11 @@ impl Emulator {
         }
     }
 
-    /// modifyOtherKeys, as `CSI 27 ; mods ; code ~`. Level 2 sends it for every key with a
-    /// modifier, Shift on a character too, but Shift+Tab, which stays `CSI Z`, and Ctrl+Backspace,
-    /// which stays BS and is BS's code with other modifiers, as xterm 390 does (`ModifyOtherKeys` in
-    /// its `input.c`, and a run on Ubuntu 24.04). Level 1 sends it only where the legacy bytes would
-    /// lose a modifier.
+    /// Encodes modifyOtherKeys as `CSI 27 ; mods ; code ~`. Level 1 uses this form only when the
+    /// legacy encoding loses a modifier. Level 2 includes modified characters even with Shift
+    /// alone. Shift+Tab remains `CSI Z`. Ctrl+Backspace remains BS and uses the BS code with
+    /// additional modifiers. This matches xterm 390's `ModifyOtherKeys` in `input.c` and its
+    /// output on Ubuntu 24.04.
     fn modify_other_key(&self, key: Key, mods: Mods) -> Option<Vec<u8>> {
         if self.modify_other_keys == 0 || mods.is_empty() {
             return None;
@@ -368,7 +366,7 @@ impl Emulator {
             '}' => Some(0x1d),
             c => control_byte(c),
         };
-        // termwiz's `csi_u_encode`: modifyOtherKeys where it's on, the legacy bytes otherwise.
+        // Follow termwiz's `csi_u_encode`. Fall back to legacy bytes when modifyOtherKeys is off.
         let other_key = |c: char| -> Vec<u8> {
             let left_out = level == 1 && matches!(c, 'c' | 'd' | '\x1b' | '\x7f' | '\x08');
             if level != 0 && !left_out {
@@ -464,7 +462,7 @@ impl Emulator {
                 };
                 let legacy =
                     !all_keys && !(disambiguate && (key == Key::Escape || !mods.is_empty()));
-                // Where they keep their legacy bytes, Enter, Tab and Backspace report no release,
+                // Where they keep their legacy bytes, Enter, Tab, and Backspace report no release,
                 // and Escape reports its release as other keys do.
                 if legacy && !(key == Key::Escape && release) {
                     return if release {
@@ -519,7 +517,7 @@ impl Emulator {
     }
 }
 
-/// A key as the kitty protocol writes it: `CSI key[:shifted] ; mods[:event] ; text final`.
+/// A kitty key in the form `CSI key[:shifted] ; mods[:event] ; text final`.
 struct KittyCode {
     key: u32,
     shifted: Option<u32>,
@@ -577,7 +575,7 @@ fn function_key_number(n: u8) -> u32 {
     }
 }
 
-/// The character a key types with the modifiers held: shift makes a letter uppercase.
+/// Returns the typed character. Shift converts a letter to uppercase.
 fn typed_char(c: char, mods: Mods) -> char {
     if mods.contains(Mods::SHIFT) {
         let mut upper = c.to_uppercase();

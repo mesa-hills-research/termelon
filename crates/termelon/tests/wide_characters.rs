@@ -10,8 +10,8 @@ use termelon::layout::Rect;
 use termelon::style::{Color, Modifier, Style};
 use termelon::text::{self, Line, Span};
 
-/// Pieces of text that exercise every kind of cluster: narrow, wide, combining, emoji sequences
-/// of several widths, ambiguous, controls and zero-width characters.
+/// Samples cover narrow, wide, ambiguous, combining, and zero-width characters as well as
+/// controls and emoji sequences of different widths.
 const PIECES: &[&str] = &[
     "a",
     "xy",

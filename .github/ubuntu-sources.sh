@@ -1,8 +1,8 @@
 #!/bin/sh
-# Some Ubuntu runners start with an empty /etc/apt/sources.list.d/ubuntu.sources, so apt finds no
-# Ubuntu packages (https://github.com/actions/runner-images/issues/15501). cloud-init writes that
-# file at boot from a template the runner image keeps intact, so this copies the template back. A
-# runner whose file has content is left as it is.
+# Some runners start with an empty /etc/apt/sources.list.d/ubuntu.sources and apt can't find any
+# Ubuntu packages (https://github.com/actions/runner-images/issues/15501). At boot, cloud-init
+# normally writes this file from a template. Restore the template from the runner image only if
+# the file has no content.
 set -eu
 
 sources=/etc/apt/sources.list.d/ubuntu.sources

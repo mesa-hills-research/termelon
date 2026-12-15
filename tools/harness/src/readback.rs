@@ -1,9 +1,10 @@
-//! Turning what terminals report about their screens into emulator screens.
+//! Converts terminal readbacks into emulator screens. tmux's `capture-pane -e`, kitty's
+//! `get-text --ansi`, and WezTerm's `get-text --escapes` return rows of text with SGR and OSC 8.
+//! xterm's `CSI 10 i` returns XHTML with inline styles. GNU screen's hardcopy uses one byte per
+//! cell.
 //!
-//! tmux's `capture-pane -e`, kitty's `get-text --ansi` and WezTerm's `get-text --escapes` give the
-//! rows as text with SGR and OSC 8. xterm's `CSI 10 i` dump is XHTML with inline styles, and GNU
-//! screen's hardcopy is text with one byte per cell. Each becomes rows fed to a `termelon-vt`
-//! emulator, whose cells can then be compared with the screen it computes for the program's bytes.
+//! Feed the rows to `termelon-vt` to compare cells with the screen predicted from the program's
+//! output bytes.
 
 use std::fmt::Write as _;
 
@@ -11,7 +12,7 @@ use termelon_vt::{Color, Emulator, Profile, WidthRules};
 
 use crate::driver::Error;
 
-/// The profile a readback is parsed with: one that keeps everything a readback can say.
+/// Builds a profile that preserves all the information a readback can provide.
 fn readback_profile(width: WidthRules) -> Profile {
     Profile {
         name: "readback".to_owned(),
@@ -148,10 +149,10 @@ pub struct HtmlDump {
     pub ansi: Vec<u8>,
 }
 
-/// Reads an HTML screen dump: the text inside `<pre>`, with colours as `#rrggbb` or `rgb()` and
-/// attributes as CSS in `<span style>`, as xterm's classes (`bd`, `it`, `ul`, `st` and `lu`) or as
-/// `<b>`, `<i>`, `<u>`, `<strike>`, `<blink>` and `<font color>` (VTE). The runs become SGR with
-/// RGB colours, and a colour equal to the dump's default becomes the default.
+/// Parses text inside `<pre>` in an HTML screen dump. Colours use `#rrggbb` or `rgb()`.
+/// Attributes come from CSS in `<span style>`, xterm classes (`bd`, `it`, `ul`, `st`, and `lu`),
+/// or VTE tags (`<b>`, `<i>`, `<u>`, `<strike>`, `<blink>`, and `<font color>`). Converts runs to
+/// SGR with RGB colours and treats colours that match the dump's defaults as default colours.
 ///
 /// # Errors
 ///
@@ -213,8 +214,8 @@ pub fn html_dump(html: &str) -> Result<HtmlDump, Error> {
     })
 }
 
-/// What an opening tag says about the text inside it: its `style`, xterm's classes, and VTE's
-/// tags, `<b>`, `<i>`, `<u>`, `<strike>`, `<blink>` and `<font color>`.
+/// Reads text attributes from an opening tag's `style`, xterm classes, or VTE tags (`<b>`, `<i>`,
+/// `<u>`, `<strike>`, `<blink>`, and `<font color>`).
 fn tag_css(tag: &str) -> Css {
     let name = tag
         .split(|c: char| c.is_whitespace() || c == '/')
@@ -222,7 +223,7 @@ fn tag_css(tag: &str) -> Css {
         .unwrap_or("")
         .to_ascii_lowercase();
     let mut out = attribute(tag, "style").map(css).unwrap_or_default();
-    // xterm's `html.c` writes bold, italic, underline and strike as classes.
+    // xterm's `html.c` writes bold, italic, underline, and strike as classes.
     for class in attribute(tag, "class").unwrap_or("").split_whitespace() {
         match class {
             "bd" => out.bold = true,
@@ -416,7 +417,7 @@ fn hex_color(value: &str) -> Option<(u8, u8, u8)> {
     }
 }
 
-/// HTML's entities: the five named ones and numeric references.
+/// Decodes the five named HTML entities and numeric references.
 fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

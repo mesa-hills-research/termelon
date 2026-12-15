@@ -1,5 +1,5 @@
-//! What the drivers of windowed terminals share: the display, spawning and waiting, and for X,
-//! finding the window and pressing keys through xdotool.
+//! Drivers for windowed terminals share display setup, process startup, and waiting. Under X,
+//! xdotool finds the window and sends keystrokes.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};

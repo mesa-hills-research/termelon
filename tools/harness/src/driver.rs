@@ -41,7 +41,7 @@ impl Launch {
     }
 }
 
-/// A colour's red, green and blue.
+/// A colour's red, green, and blue.
 pub type Rgb = (u8, u8, u8);
 
 /// How a readback reports colours.
@@ -50,7 +50,7 @@ pub enum Colors {
     /// It doesn't.
     #[default]
     None,
-    /// As the program wrote them, named, indexed or RGB.
+    /// As the program wrote them, named, indexed, or RGB.
     AsWritten,
     /// Resolved to RGB with reverse video applied, as xterm's dump gives them, with the terminal's
     /// default foreground and background.
@@ -155,7 +155,7 @@ pub struct Reports {
 /// `termelon-vt`'s screen for the same bytes cell by cell.
 #[derive(Debug)]
 pub struct Readback {
-    /// The screen. Its colours, attributes and cursor mean something only where `reports` says so.
+    /// The screen. Its colours, attributes, and cursor mean something only where `reports` says so.
     pub screen: Emulator,
     /// What the terminal reported.
     pub reports: Reports,
@@ -251,7 +251,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// A real terminal the harness starts, drives and reads back.
+/// A real terminal the harness starts, drives, and reads back.
 pub trait Driver {
     /// The terminal's name, such as `tmux`.
     fn name(&self) -> &'static str;
@@ -344,9 +344,9 @@ pub trait Driver {
     }
 }
 
-/// A command with a clean environment: `HOME`, `PATH`, `LANG=C.UTF-8`, and the display's
-/// variables where the harness has them. Variables leak from a parent terminal otherwise
-/// (`TERM_PROGRAM`, `KITTY_WINDOW_ID`, `TMUX`), and a terminal's answers then look like another's.
+/// Builds a command with only `HOME`, `PATH`, `LANG=C.UTF-8`, and any display variables available
+/// to the harness. Inheriting `TERM_PROGRAM`, `KITTY_WINDOW_ID`, or `TMUX` from a parent terminal
+/// can make a different terminal appear to be responding.
 pub fn clean_command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     command.env_clear();
@@ -477,12 +477,12 @@ pub fn work_dir(name: &str) -> Result<WorkDir, Error> {
     Ok(WorkDir(dir))
 }
 
-/// The `sh -c` script that starts a program in a terminal after saving what `saved` prints, for a
-/// driver that needs something only the inside of the terminal knows, such as its device. The
-/// script takes the file as `$1`, the directory to run in as `$2`, and the program and its
-/// arguments after them. The output goes to `$1.part` and is renamed to `$1` once it's all there,
-/// so the driver finds the whole of it or no file. If `saved` fails, no file appears and the
-/// program doesn't run.
+/// Builds an `sh -c` script that saves the output of `saved` before starting the program. Use
+/// this for values available only inside the terminal like its device name.
+///
+/// Pass the output file as `$1`, the working directory as `$2`, and the program and arguments
+/// after them. The script renames `$1.part` to `$1` after writing so the driver never sees a
+/// partial file. If `saved` fails, the file doesn't appear and the program doesn't run.
 pub fn start_script(saved: &str) -> String {
     format!(
         "{saved} > \"$1.part\" && mv -f \"$1.part\" \"$1\" && cd \"$2\" && shift 2 && exec \"$@\""

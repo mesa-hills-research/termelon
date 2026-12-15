@@ -13,8 +13,8 @@ pub(crate) struct Row<'a> {
     pub(crate) spread: Spread,
 }
 
-/// The table of medians, 95th percentiles, bytes and allocations, and under it, when there were
-/// several repeats, how the median of each repeat varied.
+/// Formats a table of medians, 95th percentiles, bytes, and allocations. For multiple repeats,
+/// adds the spread of the per-repeat medians below it.
 pub(crate) fn tables(rows: &[Row<'_>]) -> String {
     let mut out = String::new();
     // Writing to a `String` can't fail, so the results are dropped.

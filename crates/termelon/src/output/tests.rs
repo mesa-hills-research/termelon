@@ -679,8 +679,8 @@ fn streaming_one_row_up_writes_one_row_of_text() {
     check_screen(&term, &after, None, &caps).unwrap();
 }
 
-/// A list of rows of text from `first` on, in rows 1 to 10 of a screen with a title above and a
-/// status line below, as a feed between two fixed rows.
+/// Draws a feed starting at `first` in rows 1 to 10 between a fixed title and a fixed status
+/// line.
 fn list_screen(area: Rect, first: usize) -> Buffer {
     const WORDS: [&str; 7] = ["the", "scroll", "keeps", "each", "row", "still", "here"];
     let mut buffer = Buffer::empty(area);
@@ -1457,8 +1457,8 @@ fn a_partial_frame_writes_what_a_wide_character_spilled_past_its_region() {
         y: 1,
         spans: spans.iter().map(|&(s, i)| (s.to_owned(), i)).collect(),
     };
-    // The 👍 starts in the region and ends past it, and the "3" then breaks it, which leaves a
-    // space in its background outside the region, in neither frame a wide character.
+    // The 👍 straddles the region's edge. Overwriting it with "3" leaves a space with its
+    // background outside the region. Neither frame has a wide character there.
     let frame = Frame {
         ops: vec![
             line(5, &[("worde\u{301}👍", 3), ("a", 0)]),
@@ -1593,9 +1593,9 @@ proptest! {
         }
     }
 
-    /// The same on kitty with each quirk a terminal may have, with the capabilities a probe of
-    /// that terminal would report, and scroll detection off where it can't scroll a region. This
-    /// kitty draws the attributes the real one ignores, since the buffer has them all.
+    /// Run the same check on the kitty profile with each terminal quirk. Use the capabilities a
+    /// probe would report and disable scroll detection without scroll regions. Unlike real kitty,
+    /// this profile draws every attribute in the buffer.
     #[test]
     fn the_terminal_shows_every_frame_whatever_its_quirks(
         frames in prop::collection::vec(frame(), 1..5),
@@ -1621,9 +1621,9 @@ proptest! {
         }
     }
 
-    /// With the emulator measuring emoji sequences by other rules than the buffer, a cluster they
-    /// disagree on misdraws only its own cells, which show blanks rather than text from before,
-    /// and the same after a frame that changes that cluster's cell alone.
+    /// If the emulator and buffer disagree on the width of an emoji sequence, only that cluster's
+    /// cells can be wrong. Unused cells must be blank rather than show old text. Check again
+    /// after a frame that changes only that cluster's cell.
     #[test]
     fn a_width_disagreement_misdraws_only_its_cluster(
         ours in width_profile(),

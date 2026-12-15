@@ -79,8 +79,8 @@ pub fn cli(runtime_dir: &Path, socket: &Path) -> Command {
     command
 }
 
-/// The command line that starts WezTerm at a size, with no update check, no close prompt, no tab
-/// bar and the software renderer, and its keyboard as it comes, without the kitty keyboard
+/// Starts WezTerm at the requested size with software rendering. Disables update checks, the
+/// close prompt, and the tab bar. Keeps the default keyboard settings without the kitty keyboard
 /// protocol.
 pub fn start_command(launch: &Launch, runtime_dir: &Path) -> Command {
     let mut command = clean_command("wezterm");
@@ -107,12 +107,14 @@ pub fn start_command(launch: &Launch, runtime_dir: &Path) -> Command {
     command
 }
 
-/// Rebuilds WezTerm's `get-text --escapes` output, with the cursor from `cli list --format json`.
-/// The output comes from termwiz's terminfo renderer, which writes no overline, no curly, dotted
-/// or dashed underline, no underline colour, and the palette's first sixteen colours as the named
-/// ones. It ends a row's blank cells with `CSI K` and the last background still set, which doesn't
-/// say how far that background goes, so those `CSI K` are dropped and the blanks after a row's
-/// text aren't compared. WezTerm draws all of these, as its screenshots show.
+/// Reconstructs the screen from `get-text --escapes` and the cursor from
+/// `cli list --format json`. WezTerm's screenshots show more than termwiz's terminfo renderer
+/// reports. The renderer omits overlines, curly underlines, dotted underlines, dashed underlines,
+/// and underline colours. It reports the first sixteen palette entries as named colours.
+///
+/// The renderer ends trailing blanks with `CSI K` while the last background remains set. This
+/// doesn't show how far the background extends, so discard those commands and skip comparisons of
+/// blanks after the row's text.
 ///
 /// # Errors
 ///

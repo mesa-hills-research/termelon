@@ -49,9 +49,9 @@ fn a_paste_split_at_every_offset_decodes_whole() {
 
 #[test]
 fn a_paste_split_at_every_offset_decodes_whole_with_a_flush_between_reads() {
-    // The reader flushes when a read leaves nothing more ready, which only an ESC or `ESC [` with
-    // nothing after them turns into keys, so every split past the first two bytes of the start
-    // decodes whole. (Splits there need the escape timeout.)
+    // The reader flushes when no more bytes are ready. Only a lone ESC or `ESC [` can then become
+    // a key. A split after either byte needs the escape timeout. All later splits in the start
+    // marker must decode as one paste.
     let bytes = b"\x1b[200~one\r\ntwo\x1b[201~";
     let expected = [paste("one\ntwo")];
     for split in 3..=bytes.len() {

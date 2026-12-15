@@ -1,7 +1,5 @@
-//! Terminals the emulator can play, with what each answers and how it draws.
-//!
-//! The facts come from each terminal's own code and docs where they were checked, and are believed
-//! where not. The constructors' docs say which.
+//! Terminal profiles for drawing and query replies. Each constructor documents any assumptions
+//! that haven't been checked against the terminal's source or documentation.
 
 use crate::input::{Key, Mods};
 use crate::width::WidthRules;
@@ -9,27 +7,31 @@ use crate::width::WidthRules;
 /// How a terminal encodes keys without the kitty keyboard protocol.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum KeyEncoding {
-    /// xterm's encodings, which most terminals share.
+    /// The xterm encoding used by most terminals.
     #[default]
     Xterm,
-    /// tmux's, which are xterm's but for Home and End without modifiers, `CSI 1 ~` and `CSI 4 ~`.
+    /// tmux follows xterm except for unmodified Home (`CSI 1 ~`) and End (`CSI 4 ~`).
     Tmux,
-    /// tmux 3.4's. It sends nothing for a key with Ctrl that has no control character, such as
-    /// Ctrl+1 or Ctrl+Enter, or for Shift with Enter, Escape or Backspace. Once a program asks for
-    /// modifyOtherKeys, at either level, those keys come as `CSI code ; mods u`, and Ctrl+Tab as
-    /// `CSI 9 ; 5 u`. Its other keys are [`KeyEncoding::Tmux`]'s.
+    /// tmux 3.4 drops Ctrl combinations without a control character like Ctrl+1 and Ctrl+Enter.
+    /// It also drops Shift with Enter, Escape, or Backspace. Either level of modifyOtherKeys
+    /// enables `CSI code ; mods u` for these combinations and `CSI 9 ; 5 u` for Ctrl+Tab. Other
+    /// keys follow [`KeyEncoding::Tmux`].
     Tmux34,
-    /// Konsole's, from its `default.keytab`, which are xterm's but for Shift+Enter, `ESC O M`, and
-    /// F1 to F4 with modifiers, `ESC O mods P` and on. Shift with Up, Down, Page Up, Page Down,
-    /// Home and End scrolls the main screen and sends nothing there.
+    /// Konsole's `default.keytab` follows xterm except for Shift+Enter (`ESC O M`) and modified
+    /// F1 through F4 (`ESC O mods P` onwards). On the main screen, Shift with Up, Down, Page Up,
+    /// Page Down, Home, or End scrolls instead of sending a key.
     Konsole,
-    /// WezTerm's, from `KeyCode::encode` in its termwiz at 20240203. A letter or punctuation with
-    /// Shift is its shifted character, and Alt with a letter, digit or punctuation sends ESC before
-    /// it, whatever the mode. Ctrl with an uppercase letter, Ctrl, Shift and Alt with Backspace
-    /// (Ctrl making it BS), Shift and Ctrl with Enter and Escape, and any key with Ctrl at
-    /// modifyOtherKeys level 2 go as modifyOtherKeys sends them where it's on, and as the legacy
-    /// bytes otherwise. Level 1 leaves out c, d, Escape, DEL and BS. Tab with modifiers is
-    /// `CSI 27 ; mods ; 9 ~` at either level, and otherwise `CSI 9 ; 5 u` with Ctrl.
+    /// WezTerm's encoding follows `KeyCode::encode` in termwiz 20240203. Shift selects the
+    /// shifted letter or punctuation mark. Alt with an ASCII letter, digit, or punctuation mark
+    /// prefixes ESC in any mode. Alt+Backspace sends ESC followed by DEL.
+    ///
+    /// When enabled, modifyOtherKeys handles Ctrl with an uppercase letter, Ctrl or Shift with
+    /// Backspace, and Shift or Ctrl with Enter or Escape. Ctrl makes Backspace BS. Level 2 also
+    /// handles other Ctrl character combinations. Level 1 excludes c, d, Escape, DEL, and BS.
+    /// Otherwise these keys use legacy bytes.
+    ///
+    /// Either level encodes modified Tab as `CSI 27 ; mods ; 9 ~`. With modifyOtherKeys off,
+    /// Ctrl+Tab is `CSI 9 ; 5 u`.
     Wezterm,
     /// The Linux console's. F1 to F5 are `CSI [ A` to `CSI [ E`, Home and End are `CSI 1 ~` and
     /// `CSI 4 ~`, and modifiers on the other special keys are lost.
@@ -83,8 +85,7 @@ impl Quirk {
     ];
 }
 
-/// A terminal as the emulator plays it: how it measures and erases, which modes it has, what it
-/// answers, and how it encodes input.
+/// A terminal's width and erase rules, supported modes, query replies, and input encoding.
 ///
 /// The fields are public, so a test can start from a constructor and change what it needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,8 +104,8 @@ pub struct Profile {
     pub hyperlinks: bool,
     /// The SGR attributes it takes and doesn't draw, such as 53 (overline) for kitty.
     pub ignored_sgr: Vec<u16>,
-    /// Whether bold and dim are one setting, so SGR 1 and SGR 2 each undo the other, as in
-    /// WezTerm, whose cells keep one intensity.
+    /// Whether bold and dim share one intensity setting. In WezTerm, SGR 1 and SGR 2 cancel each
+    /// other.
     pub one_intensity: bool,
     /// Whether it has the title stack (`CSI 22 t` and `CSI 23 t`).
     pub title_stack: bool,
@@ -119,8 +120,8 @@ pub struct Profile {
     pub linux_console: bool,
     /// How it encodes keys without the kitty keyboard protocol.
     pub keys: KeyEncoding,
-    /// The keys it keeps for itself and sends nothing for, such as xterm's Alt+Enter, which turns
-    /// full screen on and off.
+    /// Keys the terminal handles locally. For example, xterm toggles full screen on Alt+Enter
+    /// without sending a key.
     pub bound_keys: Vec<(Key, Mods)>,
     /// The keys that keep their legacy bytes under the kitty keyboard protocol, until a program
     /// asks for every key as an escape code (flag 8), as Alacritty's default bindings keep
@@ -159,7 +160,7 @@ fn caps(list: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
 
 impl Profile {
     /// xterm 390, as Ubuntu 24.04 ships it, with `allowWindowOps` and `metaSendsEscape` on as a
-    /// test harness sets them. It has no synchronized output, no grapheme mode, no hyperlinks and
+    /// test harness sets them. It has no synchronized output, no grapheme mode, no hyperlinks, and
     /// no kitty keyboard protocol, and it answers everything else the startup probe asks. Alt+Enter
     /// turns full screen on and off (`Alt <Key>Return:fullscreen()` in its default translations).
     pub fn xterm() -> Profile {
@@ -196,10 +197,10 @@ impl Profile {
         }
     }
 
-    /// kitty 0.32, as Ubuntu 24.04 ships it. It joins emoji sequences, widens VS16, has the kitty
-    /// keyboard protocol and synchronized output, and answers every query. It draws no blink,
-    /// hidden text or overline (SGR 5, 6, 8 and 53, from `cursor_from_sgr` in its `cursor.c`), and
-    /// blink comes in 0.43. Its DA2 version field is believed, not checked.
+    /// Models kitty 0.32 from Ubuntu 24.04. It joins emoji sequences, widens symbols with VS16,
+    /// supports the kitty keyboard protocol and synchronized output, and answers all queries. It
+    /// ignores blink, hidden text, and overline (SGR 5, 6, 8, and 53 in `cursor_from_sgr` in
+    /// `cursor.c`). Blink support starts in 0.43. The DA2 version field is an assumption.
     pub fn kitty() -> Profile {
         let mut modes = XTERM_MODES.to_vec();
         modes.retain(|&m| m != 9);
@@ -243,10 +244,11 @@ impl Profile {
         }
     }
 
-    /// Konsole 23.08, as Ubuntu 24.04 ships it. It answers neither DECRQM, XTVERSION nor XTGETTCAP,
-    /// and has no kitty keyboard protocol or synchronized output. Its keys are
-    /// [`KeyEncoding::Konsole`], and Ctrl+Tab, a shortcut, sends nothing, from 25.12.3's keytab and a
-    /// run of it on Ubuntu 26.04. Its title stack and `CSI 18 t` answers are believed.
+    /// Models Konsole 23.08 from Ubuntu 24.04. It ignores DECRQM, XTVERSION, and XTGETTCAP. It
+    /// lacks the kitty keyboard protocol and synchronized output. Its keys follow
+    /// [`KeyEncoding::Konsole`]. Ctrl+Tab is a local shortcut. These key mappings come from the
+    /// 25.12.3 keytab and a run on Ubuntu 26.04. The title stack and `CSI 18 t` replies are
+    /// assumptions.
     pub fn konsole() -> Profile {
         let mut modes = XTERM_MODES.to_vec();
         modes.retain(|&m| m != 9);
@@ -280,7 +282,7 @@ impl Profile {
     }
 
     /// Windows Terminal 1.22 or later. It answers DECRQM but not XTVERSION or XTGETTCAP, has the
-    /// kitty keyboard protocol, synchronized output and grapheme mode 2027, and joins clusters once a
+    /// kitty keyboard protocol, synchronized output, and grapheme mode 2027, and joins clusters once a
     /// program sets 2027. Its `CSI 18 t` answer is believed.
     pub fn windows_terminal() -> Profile {
         let mut modes = XTERM_MODES.to_vec();
@@ -314,12 +316,13 @@ impl Profile {
         }
     }
 
-    /// tmux 3.4, as Ubuntu 24.04 ships it, with its default options. It doesn't know mode 2026 and
-    /// doesn't answer DECRQM (3.6 answers it for some modes, 3.7 knows 2026), answers XTVERSION,
-    /// and keeps hyperlinks. Its keys are [`KeyEncoding::Tmux34`], from `input_key` in its
-    /// `input-keys.c` and a run on Ubuntu 24.04: with `extended-keys` off, as it is by default, it
-    /// still sends extended keys once a program asks for modifyOtherKeys. Its `CSI 18 t` answer is
-    /// believed.
+    /// Models tmux 3.4 from Ubuntu 24.04 with default options. It answers XTVERSION and preserves
+    /// hyperlinks but ignores DECRQM and doesn't recognise mode 2026. Version 3.6 answers DECRQM
+    /// for some modes and 3.7 recognises mode 2026.
+    ///
+    /// The [`KeyEncoding::Tmux34`] rules come from `input_key` in `input-keys.c` and a run on
+    /// Ubuntu 24.04. Even with the default `extended-keys` setting of off, tmux sends extended
+    /// keys when a program requests modifyOtherKeys. The `CSI 18 t` reply is an assumption.
     pub fn tmux_3_4() -> Profile {
         Profile {
             name: "tmux-3.4".to_owned(),
@@ -352,9 +355,9 @@ impl Profile {
         }
     }
 
-    /// The Linux console. It has no alternate screen, few modes and no cursor shapes, answers only
-    /// DA1 and the cursor report, and parses `ESC P` and `ESC ] P` as palette commands, so the text
-    /// of any other OSC or DCS prints on the screen.
+    /// Models the Linux console. It supports few modes, has no alternate screen or cursor shapes,
+    /// and answers only DA1 and cursor position reports. It treats `ESC P` and `ESC ] P` as
+    /// palette commands. Text from other OSC and DCS sequences appears on screen.
     pub fn linux_console() -> Profile {
         Profile {
             name: "linux".to_owned(),

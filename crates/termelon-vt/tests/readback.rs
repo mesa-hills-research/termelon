@@ -1,4 +1,4 @@
-//! The text, styled-text, HTML and SVG renderings of a screen.
+//! The text, styled-text, HTML, and SVG renderings of a screen.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -224,7 +224,7 @@ fn svg_draws_blocks_lines_and_braille_as_shapes() {
     ));
     // (The corner rounds from the cell's bottom edge to its right, and the line after it is one.)
     assert!(svg.contains("d=\"M4.5 36V32Q4.5 27.5 9 27.5H9M9 27.5h18\"/>"));
-    // (Dots 1, 2 and 4.)
+    // (Dots 1, 2, and 4.)
     let dot = |x: &str, y: &str| format!("M{x} {y}a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0");
     let dots = [
         dot("0.75", "38.25"),

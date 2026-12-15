@@ -1,4 +1,4 @@
-//! The frame model both stacks draw from. It knows nothing of ratatui, crossterm or termelon.
+//! The frame model both stacks draw from. It knows nothing of ratatui, crossterm, or termelon.
 //!
 //! A frame is a grid of cells. A cell holds one grapheme cluster and a resolved style, so a cell the
 //! program never styled is the same as one styled with the terminal's defaults.
@@ -195,7 +195,7 @@ pub(crate) fn width_of(cluster: &str) -> usize {
     cluster.width()
 }
 
-/// A screen: a grid of cells, the cursor and the tables its cells point into.
+/// A screen contains a grid of cells, a cursor, and the tables referenced by the cells.
 #[derive(Clone, Debug)]
 pub(crate) struct Frame {
     width: u16,
@@ -207,7 +207,7 @@ pub(crate) struct Frame {
 }
 
 impl PartialEq for Frame {
-    /// Frames are equal when they show the same text, styles and cursor, whatever order their tables
+    /// Frames are equal when they show the same text, styles, and cursor, whatever order their tables
     /// were filled in.
     fn eq(&self, other: &Frame) -> bool {
         self.width == other.width

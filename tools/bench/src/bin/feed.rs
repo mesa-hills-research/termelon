@@ -1,6 +1,6 @@
-//! What a feed costs at 1,000, 100,000 and 1,000,000 items: a wheel step of three rows and a
-//! frame after a new width, for the scroll core alone and for `FeedView` wrapping and drawing real
-//! text, and the bytes a wheel step writes with and without scroll regions.
+//! Measures a three-row wheel step and the first frame after a width change at 1,000, 100,000,
+//! and 1,000,000 items. Measures the scroll core alone and `FeedView` wrapping and drawing text.
+//! Also counts the bytes per wheel step with and without scroll regions.
 //!
 //! ```sh
 //! cargo run --release -p bench --bin feed
@@ -39,8 +39,8 @@ impl Rng {
     }
 }
 
-/// An item's word count, from its key, as a transcript's items have them: mostly a few words, now
-/// and then a long reply or output.
+/// Derives a word count from the item key. Most transcript items are short. Occasional long
+/// replies and tool output account for the rest.
 fn word_count(key: u64) -> u64 {
     let mut rng = Rng(key.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     match rng.below(10) {
@@ -305,7 +305,7 @@ fn main() {
         );
     }
 
-    // Bytes: a wheel step at 120 by 40 through the encoder, with and without scroll regions.
+    // Count bytes for one wheel step at 120 by 40 with and without scroll regions.
     for regions in [Support::Yes, Support::No] {
         let mut caps = Capabilities::default();
         caps.scroll_regions = regions;

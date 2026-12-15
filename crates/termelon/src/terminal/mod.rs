@@ -1,4 +1,4 @@
-//! The terminal as a program has it, [`Terminal`], opened with [`Options`], and its [`Events`].
+//! [`Terminal`] opens with [`Options`] and delivers input through [`Events`].
 
 mod events;
 
@@ -17,12 +17,12 @@ use crate::restore::Enabled;
 #[non_exhaustive]
 #[must_use = "a held frame is drawn again once the terminal takes the last one"]
 pub enum Drawn<'a> {
-    /// The terminal hasn't taken the last frame yet, so this one wasn't drawn. Draw again once
-    /// [`Terminal::written`] completes, and that frame carries every change since.
+    /// The terminal hasn't accepted the last frame, so this one wasn't drawn. Draw again after
+    /// [`Terminal::written`] completes to include all changes since the last frame.
     Held,
     /// The frame went to the terminal.
     Written(CompletedFrame<'a>),
-    /// A full frame is due, after a resize, a resume or [`Terminal::clear`], so
+    /// A full frame is due, after a resize, a resume, or [`Terminal::clear`], so
     /// [`Terminal::draw_regions`] drew nothing. Draw one with [`Terminal::draw`].
     FullFrameDue,
 }
@@ -33,25 +33,25 @@ pub enum MouseMode {
     /// None.
     #[default]
     Off,
-    /// Buttons, the wheel, and motion while a button is down, which selecting text needs (modes
-    /// 1000, 1002 and 1006).
+    /// Buttons, wheel, and motion while a button is down (modes 1000, 1002, and 1006). Text
+    /// selection needs these reports.
     ButtonsAndDrags,
-    /// Every motion of the mouse too, which wakes the program at each move (mode 1003).
+    /// Button and wheel events plus all mouse motion (mode 1003). Each move wakes the program.
     AnyMotion,
 }
 
-/// How keys are asked to be reported, where the terminal has the kitty keyboard protocol.
+/// The key reporting mode to request on terminals that support the kitty keyboard protocol.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum KeyboardRequest {
-    /// The legacy encodings, where Shift+Enter arrives as Enter.
+    /// Legacy encodings. Shift+Enter arrives as Enter.
     Legacy,
-    /// The protocol's flags 1 and 4, which tell apart keys the legacy encodings merge, such as
-    /// Shift+Enter and Enter, or Ctrl+I and Tab, and give the character a shifted key types.
-    /// Where the terminal lacks the protocol and is known to take xterm's modifyOtherKeys, that
-    /// is turned on instead.
+    /// Flags 1 and 4 of the kitty keyboard protocol. They distinguish keys that share a legacy
+    /// encoding (Shift+Enter and Enter, or Ctrl+I and Tab) and report the character typed with
+    /// Shift. On terminals without this protocol, Termelon enables xterm's modifyOtherKeys if the
+    /// terminal is known to support it.
     #[default]
     Disambiguate,
-    /// These flags, of those the terminal has, as in kitty's `CSI > flags u`.
+    /// The specified flags supported by the terminal (`CSI > flags u` in kitty).
     Flags(u8),
 }
 
@@ -81,15 +81,15 @@ pub struct Options {
     pub keyboard: KeyboardRequest,
     /// Saves the window's title on xterm's title stack and puts it back at close. On by default.
     pub save_title: bool,
-    /// How long the startup probe waits for a terminal that doesn't answer. By default 500 ms,
-    /// or 1.5 s over ssh (`SSH_CONNECTION` or `SSH_TTY` set), where a round trip takes longer.
+    /// The startup probe timeout. It defaults to 500 ms or 1.5 s over SSH (`SSH_CONNECTION` or
+    /// `SSH_TTY` set) to allow for the longer round trip.
     pub probe_timeout: Option<Duration>,
-    /// Measures how the terminal draws emoji sequences and East Asian ambiguous characters, which
-    /// costs a second round trip at open. Off by default.
+    /// Whether to measure emoji sequences and East Asian ambiguous characters at open. This takes
+    /// a second round trip and is off by default.
     pub width_probes: bool,
-    /// How long a lone ESC waits for a following byte before it's the Esc key. By default 20 ms,
-    /// or 100 ms where the kitty keyboard protocol is on, since the Esc key then sends a sequence
-    /// of its own and a lone ESC is most likely the start of one that came split.
+    /// How long to wait for another byte before treating a lone ESC as the Esc key. The default
+    /// is 20 ms or 100 ms under the kitty keyboard protocol. That protocol gives Esc its own
+    /// sequence, so a lone ESC probably starts a sequence split across reads.
     pub escape_timeout: Option<Duration>,
     /// Skips the probe and uses these, for tests and setups the probe gets wrong.
     pub capabilities: Option<Capabilities>,
@@ -97,13 +97,13 @@ pub struct Options {
     /// terminal back before its message prints. On by default. A program with its own rules for
     /// which panics end it turns this off and builds its hook on [`RestoreHandle`](crate::RestoreHandle).
     pub panic_hook: bool,
-    /// Gives the terminal back on SIGTERM, SIGHUP, SIGINT and SIGQUIT, then lets the signal end
+    /// Gives the terminal back on SIGTERM, SIGHUP, SIGINT, and SIGQUIT, then lets the signal end
     /// the program as it would have. Off by default, since a program usually has its own policy
     /// for these. Once the terminal closes, they act as they did before.
     pub restore_on_signals: bool,
-    /// Keeps a record of every byte the terminal is sent, the setup, the probe, each frame and the
-    /// out-of-band commands, in order, for [`Terminal::take_written`]. Off by default, and it costs
-    /// nothing then.
+    /// Whether to record every byte sent to the terminal for [`Terminal::take_written`]. This
+    /// includes setup, the probe, each frame, and out-of-band commands in order. Recording is off
+    /// by default and has no cost when disabled.
     pub record_output: bool,
 }
 
@@ -177,7 +177,7 @@ impl Options {
         self
     }
 
-    /// Sets [`capabilities`](Options::capabilities), which skips the probe.
+    /// Sets [`capabilities`](Options::capabilities) and skips the probe.
     #[must_use]
     pub fn capabilities(mut self, capabilities: Capabilities) -> Self {
         self.capabilities = Some(capabilities);
@@ -298,7 +298,7 @@ mod platform {
     /// How long the probe waits for a terminal that doesn't answer, by default.
     const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
-    /// The same over ssh, where a round trip takes longer.
+    /// The timeout over SSH allows for a longer round trip.
     const SSH_PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 
     /// How long a lone ESC waits for more before it's Esc, by default.
@@ -310,7 +310,7 @@ mod platform {
     /// The terminal while a program has it.
     ///
     /// Opening it puts the terminal in raw mode, asks what it supports, enters the alternate
-    /// screen and turns on what [`Options`] asks for. Closing it, or dropping it, gives all of it
+    /// screen, and turns on what [`Options`] asks for. Closing it, or dropping it, gives all of it
     /// back. Two threads of its own read and write the terminal, so nothing the program does
     /// waits for the terminal.
     pub struct Terminal {
@@ -339,9 +339,9 @@ mod platform {
         /// Opens the terminal, standard input and output where they're terminals and `/dev/tty`
         /// otherwise.
         ///
-        /// Before it returns, it asks the terminal what it supports with one batch of queries,
-        /// which takes one round trip, or [`Options::probe_timeout`] with a terminal that doesn't
-        /// answer. Replies that come later are dropped rather than taken as keys.
+        /// Before returning, it sends a batch of capability queries. The probe takes one round
+        /// trip or waits up to [`Options::probe_timeout`] if the terminal doesn't reply. Late
+        /// replies are discarded rather than treated as keystrokes.
         ///
         /// # Errors
         ///
@@ -402,8 +402,8 @@ mod platform {
                     Error::Io(error)
                 }
             })?;
-            // (The console answers the probe in its input, where the answers decode as replies
-            // only from bytes.)
+            // The console puts replies in its input. Only the byte decoder recognizes them as
+            // replies.
             screen.set_input(InputMode::Vt)?;
             Self::start(screen, options, env)
         }
@@ -414,8 +414,8 @@ mod platform {
             screen.writer().record(options.record_output);
             let overrides = env.var("TERMELON_CAPS");
             let hints = caps::env::hints(env);
-            // (A Windows console with virtual terminal processing, which opening needs, draws
-            // 24-bit colour, and conhost sets no variable that says so.)
+            // Opening requires virtual terminal processing. Windows consoles with this feature
+            // support 24-bit colour even though conhost sets no variable to indicate it.
             #[cfg(windows)]
             let hints = caps::env::Hints {
                 colors: Some(caps::ColorDepth::TrueColor),
@@ -435,7 +435,7 @@ mod platform {
             if early.alternate_screen {
                 screen.enable(&early)?;
             }
-            // (Whether the terminal answered every query, which DA1's reply says.)
+            // A DA1 reply marks the end of the probe replies.
             let mut answered = true;
             let mut caps = if let Some(caps) = &options.capabilities {
                 caps.clone()
@@ -446,8 +446,7 @@ mod platform {
                 let answers = probe::answers(&replies);
                 caps::detect(&answers, &hints, overrides.as_deref())
             };
-            // (Keys come as key records once the probe is done, where the kitty protocol isn't
-            // pushed.)
+            // After the probe, keys arrive as records and the kitty protocol stays off.
             #[cfg(windows)]
             {
                 caps.keyboard = KeyboardSupport::ConsoleRecords;
@@ -509,12 +508,12 @@ mod platform {
             })
         }
 
-        /// Draws a frame. It calls `render` with a [`Frame`] over a blank buffer the terminal's
-        /// size, and writes what changed since the last frame the terminal took, with the cursor,
-        /// as one packet. While the terminal hasn't taken the last frame, it returns
-        /// [`Drawn::Held`] without calling `render`.
+        /// Draws a frame. If the terminal hasn't accepted the previous frame, this returns
+        /// [`Drawn::Held`] without calling `render`. Otherwise `render` receives a [`Frame`] over
+        /// a blank buffer the size of the terminal. One packet carries the cursor and all changes
+        /// since the last accepted frame.
         ///
-        /// A resize, a resume and [`clear`](Self::clear) make the next frame that's written redraw
+        /// A resize, a resume, and [`clear`](Self::clear) make the next frame that's written redraw
         /// everything, also when no cell changed.
         ///
         /// # Errors
@@ -548,11 +547,10 @@ mod platform {
             Ok(Drawn::Written(self.frames.commit(cursor, stats)))
         }
 
-        /// Draws a partial frame, which changes `regions` alone, for something that moves while
-        /// the rest stays, such as a spinner. `render` draws over the last frame's cells with every
-        /// write outside `regions` dropped, so it can repaint the regions whole or patch them, and
-        /// only what changed in them is written. The cursor stays where the last frame put it,
-        /// unless `render` sets it.
+        /// Draws a partial frame for a change confined to `regions` (for example, a spinner).
+        /// `render` draws over the previous frame and can repaint entire regions or patch them.
+        /// Writes outside `regions` are clipped. Only changes in the regions are sent. The cursor
+        /// stays in place unless `render` sets it.
         ///
         /// It returns [`Drawn::Held`] while the terminal hasn't taken the last frame, and
         /// [`Drawn::FullFrameDue`] when a full frame is due, both without calling `render`.
@@ -594,24 +592,24 @@ mod platform {
             Ok(Drawn::Written(self.frames.commit_regions(cursor, stats)))
         }
 
-        /// Completes once the terminal took every frame and command so far, so a frame
-        /// [`draw`](Self::draw) held can be drawn. It may complete early, when the writer stopped
-        /// taking output.
+        /// Completes when the terminal has accepted all frames and commands sent so far. You can
+        /// then retry a frame held by [`draw`](Self::draw). The future may complete early if the
+        /// writer stops accepting output.
         pub fn written(&self) -> impl Future<Output = ()> + '_ {
             self.screen.writer().written()
         }
 
-        /// The program's end of the events. Every call gives a handle on the same queue.
+        /// Returns a handle to the event queue. Every call shares the same queue.
         pub fn events(&self) -> Events {
             Events::new(self.screen.shared().clone())
         }
 
-        /// What the terminal supports, as found at open.
+        /// Returns the capabilities set at open by the probe or `Options::capabilities`.
         pub fn capabilities(&self) -> &Capabilities {
             &self.caps
         }
 
-        /// The terminal's size, as last reported, read without a system call.
+        /// Returns the last reported terminal size without a system call.
         pub fn size(&self) -> Size {
             self.screen.shared().size()
         }
@@ -622,10 +620,10 @@ mod platform {
             self.screen.restore_handle()
         }
 
-        /// Makes a console control event (the console window closing, Ctrl+Break, logoff or
-        /// shutdown) give the console back before Windows ends the process, as a program's own
-        /// signal thread does with [`restore_handle`](Self::restore_handle) on Unix. Windows calls
-        /// it on a thread of its own, and the process ends once it returns.
+        /// Restores the console before Windows ends the process on window close, Ctrl+Break,
+        /// logoff, or shutdown. Windows runs the handler on a separate thread and ends the process
+        /// when it returns. On Unix a program can do the same from its signal thread with
+        /// [`restore_handle`](Self::restore_handle).
         ///
         /// # Errors
         ///
@@ -635,10 +633,10 @@ mod platform {
             Ok(self.screen.restore_on_console_events()?)
         }
 
-        /// Sets the window's title with OSC 0, where the terminal is known to take it, and does
-        /// nothing elsewhere. Control characters in `title` are left out. Like the bell and a
-        /// copy, it goes with the next packet the terminal takes, at once while it's idle, and a
-        /// later title replaces one still waiting.
+        /// Sets the window title with OSC 0 on terminals known to support it. Otherwise it does
+        /// nothing. Control characters in `title` are omitted. Like a bell or clipboard copy, the
+        /// title goes out with the next packet or immediately if the terminal is idle. A new
+        /// title replaces any pending one.
         ///
         /// # Errors
         ///
@@ -660,10 +658,10 @@ mod platform {
             self.hold(Hold::Bell, vec![0x07])
         }
 
-        /// Copies `text` to the clipboard with OSC 52, where the terminal is known to take it, and
-        /// does nothing elsewhere. Returns whether the copy went out, so a program says it copied
-        /// only then. Inside tmux, the copy reaches the outer terminal only with tmux's
-        /// `set-clipboard` on, which can't be seen from inside.
+        /// Copies `text` to the clipboard with OSC 52 on terminals known to support it. Otherwise
+        /// it does nothing. Report a copy only if this returns true to indicate that the command
+        /// was sent. In tmux the copy reaches the outer terminal only if `set-clipboard` is on. A
+        /// program inside tmux can't check that setting.
         ///
         /// # Errors
         ///
@@ -701,23 +699,24 @@ mod platform {
             self.send(switch)
         }
 
-        /// Sets the terminal's own background to `color` with OSC 11, or puts the terminal's
-        /// back with `None`. It's the colour of the margin a terminal keeps around its cells, and
-        /// of every cell with the default background. A program that paints a background of its
-        /// own on every cell sets it to that colour, so the margin matches.
+        /// Sets the terminal's background to `color` with OSC 11. Pass `None` to restore the
+        /// original background. The colour applies to cells with the default background and to
+        /// the margin around the cells. If your program paints every cell, set the terminal
+        /// background to the same colour so the margin matches.
         ///
-        /// It goes only to a terminal that reported its background at open
-        /// ([`Capabilities::background`]), and does nothing elsewhere. Closing, a stop, a release,
-        /// a panic and a signal put the terminal's back as it was at open, and so does `None`.
-        /// A colour set over the terminal's default then (with OSC 11, by a shell's theme say)
-        /// goes back as it was. The default goes back with OSC 111, which resets the background,
-        /// so a profile changed meanwhile shows its new colour.
+        /// This has no effect unless the terminal reported its background at open
+        /// ([`Capabilities::background`]). Closing, stopping, releasing the terminal, a panic, or
+        /// a signal restores that background. If a shell theme set a colour with OSC 11, Termelon
+        /// restores that colour. It restores the default with OSC 111 so any change to the
+        /// profile takes effect.
         ///
-        /// To tell the two apart, the first colour set resets the background, asks for it and
-        /// sets the colour, in one write, so nothing shows in between. It waits for the answer,
-        /// one round trip, at most as long as the probe at open. Until an answer shows the
-        /// colour reported was the default, and where none comes, it goes back as it was, set.
-        /// A terminal can take the colour and show it nowhere, as Ptyxis 50 does.
+        /// The first call that sets a colour resets the background, queries it, and sets the new
+        /// colour in one write. The intermediate state stays invisible. The call waits one round
+        /// trip for the reply, up to the startup probe timeout. Until a reply confirms the
+        /// original colour was the default, Termelon restores it as an explicit colour. This also
+        /// applies if no reply arrives.
+        ///
+        /// Some terminals accept the colour without displaying it. Ptyxis 50 is one example.
         ///
         /// # Errors
         ///
@@ -781,9 +780,9 @@ mod platform {
             Ok(())
         }
 
-        /// Asks the terminal `question`, which ends with DA1, and returns its answers, waiting at
-        /// most as long as the probe at open. On Windows the console's input comes as bytes
-        /// meanwhile, where answers read as answers.
+        /// Sends `question` ending in DA1 and returns the replies. Waits up to the startup probe
+        /// timeout. On Windows the console sends input as bytes for the duration of the query so
+        /// the decoder recognizes replies.
         fn ask_now(&self, question: &[u8]) -> Result<Vec<Reply>> {
             #[cfg(windows)]
             self.screen.set_input(InputMode::Vt)?;
@@ -811,27 +810,31 @@ mod platform {
             size
         }
 
-        /// Makes the next frame redraw everything, for a screen something else wrote over. Nothing
-        /// asks the terminal where its cursor is.
+        /// Forces a full redraw on the next frame without querying the cursor position. Use this
+        /// after another program writes to the screen.
         pub fn clear(&mut self) {
             self.screen.shared().request_redraw();
         }
 
-        /// Suspends the program as Ctrl+Z does in a shell, which raw mode turns into a key. It
-        /// gives the terminal back and stops the process. When the shell runs it again, it takes
-        /// the terminal back, the events get [`Event::Resumed`](crate::Event::Resumed), and the
-        /// next frame redraws everything.
+        /// Suspends the program on Unix like Ctrl+Z in a shell. Raw mode delivers Ctrl+Z as a
+        /// key, so call this method to send SIGTSTP to the process group. The reader restores
+        /// the terminal and stops the process. On resume it takes the terminal back and queues
+        /// [`Event::Resumed`](crate::Event::Resumed). The next frame redraws everything.
+        ///
+        /// The call can return without suspending if the reader doesn't start handling the signal
+        /// within 250 ms. This can happen in an orphaned process group.
         ///
         /// # Errors
         ///
-        /// [`Error::Io`] when the terminal couldn't be given back or taken back.
+        /// Returns [`Error::Io`] if sending SIGTSTP fails. On Windows the I/O error kind is
+        /// `Unsupported` because the console doesn't support Unix job control.
         pub fn suspend(&mut self) -> Result<()> {
             Ok(self.screen.suspend()?)
         }
 
-        /// Gives the terminal back as closing does and stops reading it, for running another
-        /// program on it, such as an editor or a pager, until [`reacquire`](Self::reacquire).
-        /// Frames drawn meanwhile reach the terminal, so draw none.
+        /// Restores the terminal as on close and stops reading from it until
+        /// [`reacquire`](Self::reacquire). Use this to run another program such as an editor or
+        /// pager. Don't draw frames in the meantime because they would still reach the terminal.
         ///
         /// # Errors
         ///
@@ -850,9 +853,9 @@ mod platform {
             Ok(self.screen.reacquire()?)
         }
 
-        /// Why the terminal takes no more output, once it doesn't. A write that failed gives its
-        /// error's kind, and a writer thread that ended gives [`io::ErrorKind::Other`]. The events
-        /// end then, so the program ends as when its terminal goes away.
+        /// Returns the reason the terminal stopped accepting output. A write failure returns its
+        /// error kind. A writer thread that exited returns [`io::ErrorKind::Other`]. The event
+        /// stream ends so the program can exit as it would on losing the terminal.
         pub fn failure(&self) -> Option<io::ErrorKind> {
             self.screen
                 .writer()
@@ -860,9 +863,9 @@ mod platform {
                 .map(|failure| io::Error::from(failure).kind())
         }
 
-        /// The bytes the terminal took since open or the last call, in order, where
-        /// [`Options::record_output`] is on, and none otherwise. A frame is in it once the
-        /// terminal took it, which [`written`](Self::written) waits for.
+        /// Returns the bytes accepted by the terminal since open or the last call in order.
+        /// Returns an empty vector unless [`Options::record_output`] is enabled. Wait for
+        /// [`written`](Self::written) to ensure a frame has reached the terminal.
         pub fn take_written(&mut self) -> Vec<u8> {
             self.screen.writer().take_recorded()
         }
@@ -886,9 +889,9 @@ mod platform {
             self.close_with_tail(&[])
         }
 
-        /// Gives the terminal back as [`close`](Self::close) does, then writes `tail` on the main
-        /// screen, such as a program's last words. Each line break in it starts its line again
-        /// at the left, as it does once the terminal's modes are back.
+        /// Restores the terminal like [`close`](Self::close), then writes `tail` on the main
+        /// screen. Use this for a final message. Each line starts at the left margin after a line
+        /// break just as it would after the terminal modes were restored.
         ///
         /// # Errors
         ///
@@ -896,7 +899,8 @@ mod platform {
         /// written.
         pub fn close_with_tail(self, tail: &[u8]) -> Result<()> {
             let failure = self.screen.writer().failure();
-            // (The tail goes out before raw mode ends, where a line feed moves down alone.)
+            // The tail goes out before raw mode ends. A line feed alone moves down without
+            // returning to the left margin.
             if self.screen.close(&crlf(tail), CLOSE_WAIT) {
                 return Ok(());
             }
@@ -948,9 +952,8 @@ mod platform {
         })
     }
 
-    /// How long late replies to the probe still decode as replies on Windows, after a probe the
-    /// console didn't answer in time, and at most after DA1 for the answers of the terminal behind
-    /// a pseudoconsole.
+    /// The time Windows still decodes late probe replies after a timeout. After DA1 this is the
+    /// maximum wait for replies from the terminal behind a pseudoconsole.
     #[cfg(windows)]
     const LATE_REPLIES: Duration = Duration::from_millis(200);
 
@@ -987,8 +990,8 @@ mod platform {
         }
     }
 
-    /// Writes `queries` and waits at most `timeout` for the replies, which DA1's ends. The decoder
-    /// first learns of `cursor_reports` cursor reports to expect.
+    /// Sends `queries` and waits up to `timeout` for replies ending with DA1. First tells the
+    /// decoder to expect `cursor_reports` cursor reports.
     fn ask(
         screen: &Screen,
         queries: &[u8],
@@ -1008,8 +1011,8 @@ mod platform {
         }
         #[cfg(windows)]
         if answered {
-            // (The system's pseudoconsole answers DA1 itself and passes some queries on to the
-            // terminal, whose answers come after DA1's.)
+            // The system pseudoconsole answers DA1 itself. The terminal answers forwarded queries
+            // later.
             slot.settle(PASSED_ON_QUIET, LATE_REPLIES);
         }
         Ok(slot.close())

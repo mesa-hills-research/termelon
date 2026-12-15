@@ -202,8 +202,8 @@ mod tests {
         Terminal::open(Options::default()).unwrap()
     }
 
-    /// The probe, keys in as the pseudoconsole turns the terminal's bytes into key records, a frame
-    /// out, a resize, and close.
+    /// Exercises the probe, input, drawing a frame, resizing, and closing. The pseudoconsole
+    /// converts the terminal's input bytes to key records.
     #[test]
     fn a_program_runs_on_a_pseudoconsole() {
         const TEST: &str = "a_program_runs_on_a_pseudoconsole";

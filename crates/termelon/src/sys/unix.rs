@@ -1,5 +1,5 @@
-//! The terminal on Unix. Finding it, raw mode, its size, and the reader thread, which waits on the
-//! terminal's input, a pipe for each signal it handles and a wake pipe.
+//! Unix terminal discovery, raw mode, sizing, and input. The reader thread waits on terminal
+//! input, one pipe per signal, and a wake pipe.
 
 use std::ffi::c_int;
 use std::fs::File;
@@ -27,8 +27,8 @@ const READ_SIZE: usize = 4096;
 /// How long [`Reader::park`] and [`Reader::stop`] wait for the reader's thread.
 const CONTROL_WAIT: Duration = Duration::from_secs(1);
 
-/// How long the input stays silent before the decoder gives up on a sequence, a string or a paste
-/// it holds, which a terminal that stopped halfway leaves held for good.
+/// Input timeout for an unfinished sequence, string, or paste. Without it a terminal that stops
+/// sending halfway could leave the decoder waiting indefinitely.
 const HELD_WAIT: Duration = Duration::from_secs(1);
 
 /// How long the reader waits for the SIGCONT that ended a suspend, once the program runs again.
@@ -42,8 +42,8 @@ pub(crate) struct Tty {
 }
 
 impl Tty {
-    /// Standard input when it's a terminal, else `/dev/tty`, for reading, and standard output when
-    /// it's a terminal, else `/dev/tty`, for writing. Fails when neither is a terminal and the
+    /// Opens standard input for reading and standard output for writing. For either stream that
+    /// isn't a terminal, uses `/dev/tty` instead. Fails if that fallback is needed and the
     /// process has no controlling terminal.
     pub(crate) fn open() -> io::Result<Self> {
         let mut tty = None;
@@ -53,8 +53,7 @@ impl Tty {
     }
 }
 
-/// A descriptor of `fd`'s own when it's a terminal, else of `/dev/tty`, which opens once into
-/// `tty`.
+/// Duplicates `fd` if it's a terminal. Otherwise uses `/dev/tty`, opening it only once in `tty`.
 fn own(fd: BorrowedFd<'_>, tty: &mut Option<OwnedFd>) -> io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags};
     if termios::isatty(fd) {
@@ -87,10 +86,9 @@ impl std::fmt::Debug for Modes {
 }
 
 impl Modes {
-    /// Saves the modes of the terminal `fd` reads from and puts it in raw mode, where each byte
-    /// arrives as it's typed (`VMIN` 1, `VTIME` 0), with no echo and no signals from keys. The
-    /// change applies at once (`TCSANOW`), so keys typed before it stay to be read. Fails when `fd`
-    /// isn't a terminal.
+    /// Saves the terminal modes for `fd` and switches to raw mode. Bytes arrive as typed (`VMIN`
+    /// 1, `VTIME` 0) without echo or keyboard signals. `TCSANOW` applies the change immediately
+    /// and preserves unread input. Fails if `fd` isn't a terminal.
     pub(crate) fn enter(fd: BorrowedFd<'_>) -> io::Result<Self> {
         let fd = fd.try_clone_to_owned()?;
         let saved = termios::tcgetattr(&fd)?;
@@ -111,8 +109,8 @@ impl Modes {
         }
     }
 
-    /// Puts the modes back as the program found them, exactly. Input not read yet is dropped
-    /// first, such as mouse reports in flight, so the shell doesn't get it.
+    /// Restores the original modes exactly. Discards unread input first so the shell won't
+    /// receive pending mouse reports or other input intended for the program.
     pub(crate) fn restore(&self) -> io::Result<()> {
         let _ = termios::tcflush(&self.fd, termios::QueueSelector::IFlush);
         Ok(termios::tcsetattr(
@@ -172,9 +170,9 @@ pub(crate) const ENDING: [c_int; 4] = [
     signal_hook::consts::SIGQUIT,
 ];
 
-/// The signals whose default action is held off while a terminal holds them, each with the
-/// condition that lets it run again and how many hold it. signal-hook leaves its handler in place
-/// once installed, so without the condition a signal would do nothing after the terminal closed.
+/// Signals with suspended default actions. For each signal, track the condition that restores its
+/// default action and the number of users holding it. signal-hook leaves handlers installed, so
+/// without the condition these signals would do nothing after the terminal closed.
 static DEFAULTS: Mutex<Vec<(c_int, Arc<AtomicBool>, usize)>> = Mutex::new(Vec::new());
 
 /// Holds off `signal`'s default action until [`release_default`].
@@ -226,8 +224,8 @@ pub(crate) struct Signals {
 }
 
 impl Signals {
-    /// Registers SIGWINCH, SIGCONT and SIGTSTP, whose handlers write to the pipes, and with
-    /// `ending` SIGTERM, SIGHUP, SIGINT and SIGQUIT too.
+    /// Registers handlers that write to the signal pipes for SIGWINCH, SIGCONT, and SIGTSTP. With
+    /// `ending`, also registers SIGTERM, SIGHUP, SIGINT, and SIGQUIT.
     pub(crate) fn register(ending: bool) -> io::Result<Self> {
         use signal_hook::consts::{SIGCONT, SIGTSTP, SIGWINCH};
         use signal_hook::low_level::pipe;
@@ -363,7 +361,7 @@ pub(crate) trait Decode: Send + 'static {
     /// Forgets the queries whose answers are outstanding.
     fn cancel_expected(&mut self);
 
-    /// Whether anything at all is kept, a sequence with more of it, a string or a paste included.
+    /// Whether anything at all is kept, a sequence with more of it, a string, or a paste included.
     fn has_held(&self) -> bool;
 
     /// Gives up on what's kept, as the input has been silent too long for it to be finished.
@@ -493,11 +491,13 @@ impl Control {
 }
 
 impl Reader {
-    /// Starts the reader's thread. It reads from `input`, decodes with `decoder`, queues the events
-    /// in `shared` and offers the replies to its reply slot. A sequence the decoder keeps waits `escape_timeout` for the rest, or
-    /// decodes at once when it's zero and no more input is ready. On SIGWINCH it reads the size
-    /// and queues [`Event::Resize`], and on SIGCONT it calls `resume` and queues
-    /// [`Event::Resumed`]. When the input closes or fails, or the thread ends, the queue ends.
+    /// Starts a thread that reads from `input` and decodes with `decoder`. It queues events in
+    /// `shared` and forwards replies to the reply slot. Pending sequences wait for more input
+    /// until `escape_timeout`. With a zero timeout, they decode as soon as no more input is ready.
+    ///
+    /// On SIGWINCH the thread reads the size and queues [`Event::Resize`]. On SIGCONT it calls
+    /// `resume` and queues [`Event::Resumed`]. The queue closes on EOF, a read error, or thread
+    /// exit.
     pub(crate) fn spawn(
         input: OwnedFd,
         decoder: impl Decode,
@@ -576,8 +576,8 @@ impl Reader {
         self.control.waits.load(Ordering::SeqCst)
     }
 
-    /// Waits until the reader handled a SIGTSTP after the `since`th, for at most `start` for it
-    /// to begin, then as long as it takes, the stop included. Whether one came.
+    /// Waits up to `start` for the reader to begin handling a SIGTSTP after `since`. Once it
+    /// starts, waits through the stop until handling finishes. Returns whether a stop occurred.
     pub(crate) fn wait_for_stop(&self, since: u64, start: Duration) -> bool {
         let until = Instant::now() + start;
         let mut requests = lock(&self.control.state);
@@ -774,9 +774,9 @@ impl<D: Decode> Loop<D> {
         shared.events.push(events);
     }
 
-    /// Takes the queries the program asked to expect or forget and a new escape timeout, just
-    /// before decoding a read, so they apply to whatever came after they were asked for, also when
-    /// the reader runs late.
+    /// Applies changes to expected replies and the escape timeout just before decoding a read.
+    /// Even if the reader falls behind, the changes must apply to all input that followed the
+    /// request.
     fn take_requests(&mut self) {
         let (asks, timeout) = {
             let mut requests = lock(&self.ended.control.state);
@@ -819,7 +819,7 @@ impl<D: Decode> Loop<D> {
         !requests.stop
     }
 
-    /// Handles a SIGTSTP. The hook gives the terminal back, stops the process and takes the
+    /// Handles a SIGTSTP. The hook gives the terminal back, stops the process, and takes the
     /// terminal back once it runs again, and then the SIGCONT that ended the stop is taken as
     /// that, with [`Event::Resumed`] queued.
     fn stopped(&mut self, events: &mut Vec<Event>) {
@@ -1097,9 +1097,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// With the library's decoder, replies go to the reply slot while it's open and nowhere
-    /// otherwise, a cursor report is one only while it's expected, and what a terminal left
-    /// unfinished is given up after a second of silence.
+    /// The decoder delivers replies only while the reply slot is open. A cursor report counts as
+    /// a reply only when expected. After a second of silence the decoder gives up on unfinished
+    /// input.
     #[test]
     fn the_decoder_routes_replies_and_gives_up_on_what_it_holds() {
         use crate::event::decode::{DecoderOptions, Reply};
@@ -1130,10 +1130,9 @@ pub(crate) mod tests {
         reading.reader.cancel_expected();
         reading.pty.type_in(b"\x1b[1;5R");
         assert_eq!(next(&reading.shared), ctrl_f3);
-        // A paste whose end never comes is delivered as it stands once the input was silent a
-        // while, and what's typed next is itself. (The reader's second starts when it reads, which
-        // on a busy machine can be well after the bytes were typed, so the test waits for the
-        // paste rather than for a second.)
+        // An unterminated paste is delivered after a pause. Later keystrokes must decode
+        // normally. Wait for the paste instead of sleeping for a second. On a busy machine the
+        // timeout may start well after the bytes arrive because it starts at the read.
         let typed = Instant::now();
         reading.pty.type_in(b"\x1b[200~left open");
         assert_eq!(next(&reading.shared), Event::Paste("left open".into()));
@@ -1344,7 +1343,7 @@ pub(crate) mod tests {
         assert!(typed.elapsed() >= timeout, "{:?}", typed.elapsed());
     }
 
-    /// A resize reads the new size into the atomic, queues it and asks for a full redraw. A
+    /// A resize reads the new size into the atomic, queues it, and asks for a full redraw. A
     /// resume puts raw mode back and queues `Resumed`.
     #[test]
     fn signals_give_resize_and_resumed() {
@@ -1429,9 +1428,9 @@ pub(crate) mod tests {
             wait([first.as_fd(), second.as_fd()], None).unwrap(),
             [true, false]
         );
-        // A pipe whose writer closed counts as ready, as a terminal that hung up does. (A child
-        // another test forks holds a copy of every descriptor until it execs, so the hang-up may
-        // come a moment later.)
+        // A pipe with a closed writer is ready to read, just like a disconnected terminal. A
+        // child forked by another test may delay the hang-up by holding a copy of each descriptor
+        // until `exec`.
         drop(second_end);
         assert_eq!(wait([second.as_fd()], Some(LONG)).unwrap(), [true]);
     }
@@ -1445,7 +1444,7 @@ pub(crate) mod tests {
     }
 
     /// Runs this test binary again as a child that runs only the test `test` of `module` (its
-    /// `module_path!()`), as the case `case`, with its standard input, output and error on the
+    /// `module_path!()`), as the case `case`, with its standard input, output, and error on the
     /// terminal `pty`. It's in a process group of its own, so a stop stops it alone.
     pub(crate) fn spawn_child(module: &str, test: &str, case: &str, pty: &Pty) -> Child {
         use std::os::unix::process::CommandExt;

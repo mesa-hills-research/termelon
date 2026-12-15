@@ -1,8 +1,7 @@
-//! Styled text as [`Span`]s, [`Line`]s and [`Text`], and the measure of text in cells.
+//! Styled text as [`Span`]s, [`Line`]s, and [`Text`]. Widths are in cells.
 //!
-//! The types, their fields and their constructors are ratatui's, so code that builds text with
-//! ratatui ports by changing its imports. Their content is a [`Cow`], so lines built from cached
-//! strings borrow them.
+//! The types, fields, and constructors match ratatui's. To port code that builds text, change the
+//! imports. The content is a [`Cow`], so lines can borrow cached strings.
 //!
 //! ```
 //! use termelon::style::{Color, Modifier, Style};
@@ -15,9 +14,9 @@
 //! assert_eq!(line.width(), 21);
 //! ```
 //!
-//! [`graphemes`] and [`width`] measure text as the buffer does, cluster by cluster under the
-//! terminal's [`WidthProfile`], so a program's wrapping, cursor columns and alignment agree with
-//! the cells it draws. [`wrap()`] breaks a line into rows by words with the same measure.
+//! [`graphemes`] and [`width`] measure each cluster with the terminal's [`WidthProfile`], just
+//! like the buffer. Wrapping, cursor columns, and alignment then match the cells on screen.
+//! [`wrap()`] uses the same widths to break lines between words.
 
 use std::borrow::Cow;
 use std::cell::Cell as StdCell;
@@ -120,8 +119,8 @@ impl fmt::Display for Span<'_> {
 
 /// One row of text, as spans in a line style.
 ///
-/// The line's style goes under each span's, so a span's own colours win. Building a line from a
-/// string drops its line breaks, each line of the string becoming a span.
+/// Each span starts with the line's style. It can override colours and add or remove modifiers.
+/// Building a line from a string removes line breaks and turns each input line into a span.
 ///
 /// ```
 /// use termelon::style::{Color, Style};
@@ -144,7 +143,7 @@ pub struct Line<'a> {
 }
 
 impl<'a> Line<'a> {
-    /// The text with no style, each of its lines a span.
+    /// Builds an unstyled line with one span per line of input.
     pub fn raw<T: Into<Cow<'a, str>>>(content: T) -> Self {
         Self {
             spans: cow_to_spans(content.into()),
@@ -152,7 +151,7 @@ impl<'a> Line<'a> {
         }
     }
 
-    /// The text in `style`, each of its lines a span.
+    /// Builds a line in `style` with one span per line of input.
     pub fn styled<T: Into<Cow<'a, str>>, S: Into<Style>>(content: T, style: S) -> Self {
         Self::raw(content).style(style)
     }
@@ -386,7 +385,7 @@ impl<'a> Text<'a> {
         self.style(Style::new())
     }
 
-    /// The text with lines placed as `alignment` says, where they don't say themselves.
+    /// Sets the alignment for lines that don't specify their own.
     #[must_use]
     pub fn alignment(mut self, alignment: Alignment) -> Self {
         self.alignment = Some(alignment);
@@ -578,12 +577,12 @@ const fn profile_from_bits(bits: u8) -> WidthProfile {
     }
 }
 
-/// The width profile text is measured with, which [`width`], [`graphemes`], the `width` methods
-/// of the text types and [`Buffer::empty`](crate::Buffer::empty) use.
+/// Returns the profile used by [`width`], [`graphemes`], the `width` methods on text types, and
+/// [`Buffer::empty`](crate::Buffer::empty).
 ///
-/// It's the terminal's, from the moment the terminal opens, so a program's wrapping, cursor columns
-/// and alignment agree with the cells it draws. Before that, and with no terminal, it's the
-/// default, and [`with_width_profile`] sets one for a thread.
+/// Text measurements use the default profile until a terminal opens. They then use the terminal's
+/// profile so wrapping, cursor columns, and alignment match the cells on screen. Use
+/// [`with_width_profile`] to override the profile for one thread.
 pub fn width_profile() -> WidthProfile {
     THREAD_PROFILE
         .try_with(StdCell::get)
@@ -627,8 +626,8 @@ pub(crate) fn set_width_profile(profile: WidthProfile) {
     PROFILE.store(profile_bits(profile), Ordering::Relaxed);
 }
 
-/// The grapheme clusters of `text`, each with the cells it takes in a buffer that measures with
-/// the current [`width_profile`].
+/// Iterates over the grapheme clusters of `text` and their widths in cells under the current
+/// [`width_profile`].
 ///
 /// A cluster that holds a control character or has no width takes 0 cells, and the buffer skips
 /// it, so the widths add up to what writing the text takes.
@@ -784,10 +783,10 @@ fn measure_char(c: char, profile: WidthProfile) -> Measure {
 
 /// Measures a cluster of more than one scalar value.
 ///
-/// Without `joins_emoji`, the cluster takes the sum of its scalars' widths, as a terminal that
-/// draws each scalar on its own does. With it, the cluster takes unicode-width's width of the whole
-/// string, at most 2. `vs16_widens` makes a text symbol followed by U+FE0F wide in both. The width
-/// is uncertain where the two measures differ, or the cluster is an emoji sequence.
+/// Without `joins_emoji`, a terminal draws each scalar separately, so the widths add up. With
+/// `joins_emoji`, the measurement uses unicode-width's result for the whole string up to a
+/// maximum of 2 cells. In either case `vs16_widens` makes a text symbol followed by U+FE0F wide.
+/// The width is uncertain if the two measurements differ or the cluster is an emoji sequence.
 fn measure_sequence(cluster: &str, profile: WidthProfile) -> Measure {
     let mut sum = 0;
     let mut uncertain = false;
@@ -823,7 +822,7 @@ fn measure_sequence(cluster: &str, profile: WidthProfile) -> Measure {
     Measure { width, uncertain }
 }
 
-/// Whether `c` is one of the marks that make an emoji sequence, whose width terminals disagree on.
+/// Checks for marks in emoji sequences. Terminals disagree on the width of these sequences.
 fn is_sequence_mark(c: char) -> bool {
     matches!(
         c,
@@ -837,12 +836,13 @@ fn is_sequence_mark(c: char) -> bool {
     )
 }
 
-/// Whether `c` is East Asian ambiguous, one cell in most terminals and two in those set for East
-/// Asian text.
+/// Checks whether `c` has ambiguous East Asian width. Most terminals use one cell. Some
+/// configurations for East Asian text use two.
 ///
-/// These don't count as uncertain widths. They include box drawing, the ellipsis and the Greek and
-/// Cyrillic alphabets, which a resync after each cell would make several times longer to write,
-/// and every measured terminal draws them narrow unless set otherwise, which the profile says.
+/// The profile records this setting. Every terminal measured uses one cell unless configured
+/// otherwise, so we don't mark these widths as uncertain. Resyncing after every box drawing
+/// character, ellipsis, or Greek or Cyrillic letter would take several times as long to write
+/// them.
 fn is_ambiguous(c: char) -> bool {
     c >= '\u{A1}' && in_ranges(tables::AMBIGUOUS, c)
 }
@@ -1069,7 +1069,7 @@ mod tests {
 
     #[test]
     fn the_process_profile_reaches_threads_without_their_own() {
-        // Setting it to what it already is keeps other tests, which run alongside, unaffected.
+        // Reuse the current setting to avoid affecting tests running in parallel.
         let current = profile_from_bits(PROFILE.load(Ordering::Relaxed));
         set_width_profile(current);
         let seen = std::thread::spawn(width_profile).join().ok();

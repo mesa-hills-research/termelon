@@ -1,7 +1,7 @@
-//! termelon's buffer and encoder. A frame is written into the back buffer, a run of ASCII text in
-//! one style with `set_string` and every other cell with `cell_mut`, as a program writes spans, and
-//! the encoder then diffs it against the front buffer into one packet, as `Terminal::draw` does
-//! after its closure. The buffers then swap.
+//! Termelon's buffer and encoder. Write runs of same-style ASCII text into the back buffer with
+//! `set_string` and other cells with `cell_mut` to model a program writing spans. As in
+//! `Terminal::draw` after its closure, the encoder compares the back buffer with the front buffer
+//! and produces a single packet. Then swap the buffers.
 //!
 //! Left out are the hand-off to the writer thread and the size check before each frame.
 

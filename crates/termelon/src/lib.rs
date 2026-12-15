@@ -1,6 +1,7 @@
-//! A terminal user interface library for Rust. It owns the whole path from the terminal's modes to
-//! the bytes of each frame, which means raw mode, input decoding, a cell buffer, text and widgets,
-//! diffed output in one synchronized write per frame, and capability detection with fallbacks.
+//! A terminal UI library for Rust. Termelon manages terminal modes, including raw mode, and
+//! decodes input. It provides a cell buffer, text, and widgets for drawing. It detects terminal
+//! capabilities, falls back when a feature is missing, and sends the changes in one synchronized
+//! write per frame.
 //!
 //! This program fills the screen with a box, counts presses of Space, and quits on `q`.
 //!
@@ -20,7 +21,7 @@
 //!             let block = Block::bordered().title(" Termelon ");
 //!             frame.render_widget(Paragraph::new(text).block(block), frame.area());
 //!         })?;
-//!         // A frame isn't drawn while the terminal is still taking the last one, so look again soon.
+//!         // Retry soon if the writer is still sending the previous frame.
 //!         let wait = if matches!(drawn, Drawn::Held) {
 //!             Duration::from_millis(10)
 //!         } else {
@@ -41,20 +42,19 @@
 //!
 //! | Module | Holds |
 //! |---|---|
-//! | [`buffer`] | [`Buffer`], the cells a frame draws into |
-//! | [`text`] | [`Span`], [`Line`] and [`Text`], and the measure of text in cells |
-//! | [`style`] | [`Color`], [`Modifier`], [`UnderlineStyle`] and [`Style`] |
+//! | [`buffer`] | The [`Buffer`] a frame draws into |
+//! | [`text`] | [`Span`], [`Line`], [`Text`], and text widths in cells |
+//! | [`style`] | [`Color`], [`Modifier`], [`UnderlineStyle`], and [`Style`] |
 //! | [`layout`] | [`Position`], [`Size`], [`Rect`], and [`Layout`] by [`Constraint`]s |
-//! | [`widgets`] | [`Widget`], and the [`Clear`], [`Block`], [`Paragraph`] and [`FeedView`] widgets |
-//! | [`feed`] | [`Feed`](feed::Feed), the scroll core under [`FeedView`], for long, live lists |
-//! | [`event`] | [`Event`] and the key and mouse types in it |
-//! | [`caps`] | [`Capabilities`], what the terminal supports |
-//! | [`frame`] | [`Frame`], what the closure of a draw gets to render into |
-//! | [`terminal`] | `Terminal` (on Unix and Windows), opened with [`Options`], and its [`Events`] |
-//! | `testing` | `TestTerminal`, a terminal in memory for tests, and golden files, with the `testing` feature |
+//! | [`widgets`] | The [`Widget`] trait, [`Clear`], [`Block`], [`Paragraph`], and [`FeedView`] |
+//! | [`feed`] | [`Feed`](feed::Feed) for scrolling long, live lists in [`FeedView`] |
+//! | [`event`] | [`Event`] and its key and mouse types |
+//! | [`caps`] | Terminal [`Capabilities`] |
+//! | [`frame`] | The [`Frame`] passed to the drawing closure |
+//! | [`terminal`] | `Terminal` on Unix and Windows, its [`Options`], and its [`Events`] |
+//! | `testing` | In-memory `TestTerminal` and golden files (requires the `testing` feature) |
 //!
-//! A frame's cursor is a [`Cursor`], and a frame the terminal took is a [`CompletedFrame`] with
-//! its [`FrameStats`].
+//! Set the frame's [`Cursor`] while drawing. A [`CompletedFrame`] includes [`FrameStats`].
 //!
 //! The types used most are also at the crate's root. The
 //! [repository](https://github.com/mesa-hills-research/termelon/tree/main/docs) has guides to how

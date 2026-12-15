@@ -1,19 +1,19 @@
 # Internals
 
-The crate-private interfaces between the parts of `termelon`: the decoder, the Windows input records,
-the encoder, the writer, the reader and the Windows console. [How it works](how-it-works.md) is the
-overview, and each part's rustdoc has the details.
+This guide describes the crate-private interfaces for decoding input, handling Windows input
+records, encoding output, reading and writing, and using the Windows console. See [How it
+works](how-it-works.md) for an overview and each module's rustdoc for details.
 
 ## The decoder
 
-In `event::decode`, a pure state machine over bytes and Windows records, with no I/O. The reader
-thread owns one.
+The reader thread owns a decoder from `event::decode`. It's a pure state machine that processes
+bytes and Windows records without doing I/O.
 
 ```rust
 pub(crate) struct DecoderOptions {
     pub(crate) erase: u8,        // termios VERASE, 0x7f or 0x08
     pub(crate) max_paste: usize, // 64 MiB by default
-    pub(crate) all_keys: bool,   // Windows keys alone too, as kitty's flag 8 reports them
+    pub(crate) all_keys: bool,   // include standalone modifier and lock keys on Windows (kitty flag 8)
 }
 
 pub(crate) struct Decoder { /* the tokenizer's state and the outstanding queries */ }
@@ -31,31 +31,37 @@ impl Decoder {
 }
 ```
 
-- `new` takes the byte the terminal sends for Backspace. `0x7f` is always Backspace, and `0x08` is
-  Backspace where `VERASE` says so and Ctrl+H otherwise, as crossterm has it. Ctrl+Backspace is told
-  apart only under the kitty keyboard protocol and on Windows.
-- `feed` decodes what it can and keeps an incomplete sequence for the next call, so a sequence split
-  across reads decodes as if it came whole.
-- `has_pending` says whether what it holds ends in an ESC or a sequence's introducer (`ESC [`,
-  `ESC O`, `ESC ]`, `ESC P`, `ESC _`, `ESC [ M` and its bytes), which could be keys typed with Alt or
-  the start of a sequence. It tells the reader whether to wait for the escape timeout.
-- `flush_pending` decodes those as keys, as if no more input will follow, so a lone ESC becomes Esc
-  and `ESC [` becomes Alt+[, and afterwards nothing is pending. A sequence with more of it
-  (`ESC [ 1 ;`), a string, a paste and part of a UTF-8 character stay held, since only a split read
-  leaves them unfinished, and they don't count as pending. The reader calls it when no more input is
-  ready.
-- `has_held` says whether it holds anything at all, and `flush_held` gives up on it. What
-  `flush_pending` takes becomes keys, a paste is delivered as it stands, and a sequence, a string or
-  part of a character is dropped. The reader calls it once the input has been silent for about a
-  second with something held, so a reply cut short or a stray `ESC ]` never swallows what's typed
-  next.
-- A paste longer than `max_paste` arrives as several `Event::Paste`s of about that size, in order,
-  each of whole characters, so a paste never holds more memory than the bound.
-- `expect` records one query whose answer is outstanding. Each matching reply uses one up, and a DA1
-  reply clears them all, since terminals answer in order. Only the cursor report needs this, because
-  `CSI r ; c R` is also a modified F3 in the legacy encoding. `cancel_expected` forgets them all,
-  for a probe that stopped waiting.
-- `decode_records` decodes Windows console records into the same events as `feed` does for bytes.
+`new` takes the terminal's Backspace byte. As in crossterm, `0x7f` always means Backspace and
+`0x08` means Backspace if `VERASE` is `0x08` or Ctrl+H otherwise. The decoder can distinguish
+Ctrl+Backspace only under the kitty keyboard protocol and on Windows.
+
+`feed` decodes as much input as possible and saves incomplete sequences for the next call. A
+sequence split across reads decodes just like one delivered in a single read. `decode_records`
+converts Windows console records into the same events as `feed` produces from bytes.
+
+The reader uses two timeouts for incomplete input:
+
+- `has_pending` tells the reader whether to wait for the escape timeout. It returns true for a
+  trailing ESC or sequence introducer (`ESC [`, `ESC O`, `ESC ]`, `ESC P`, `ESC _`, `ESC [ M`, and
+  its bytes). These could be keys typed with Alt or the start of a sequence. When no more input
+  is ready, the reader calls `flush_pending` to decode them as keys. A lone ESC becomes Esc and
+  `ESC [` becomes Alt+[. Nothing remains pending.
+- `has_held` reports whether the decoder still holds any input. After about a second of silence
+  with input held, the reader calls `flush_held`. This prevents a truncated reply or stray
+  `ESC ]` from swallowing later keystrokes. `flush_held` decodes pending keys, delivers any paste
+  as it stands, and drops any incomplete sequence, string, or character.
+
+A longer sequence prefix such as `ESC [ 1 ;`, a string, a paste, or a partial UTF-8 character can
+remain incomplete only across a split read. The decoder holds them through `flush_pending`
+without counting them as pending.
+
+The decoder splits a paste longer than `max_paste` into ordered `Event::Paste` events of about
+that size. Each contains only whole characters. This bounds the memory used for a paste.
+
+`expect` records one outstanding query. Each matching reply consumes one, and DA1 clears them all
+because terminals answer in order. Only cursor reports need this tracking. In the legacy encoding
+`CSI r ; c R` can also mean a modified F3. Call `cancel_expected` to clear all outstanding
+queries when the probe stops waiting.
 
 ```rust
 pub(crate) enum Decoded {
@@ -84,16 +90,17 @@ pub(crate) enum ModeValue { NotRecognized, Set, Reset, PermanentlySet, Permanent
 pub(crate) enum ColorSlot { Foreground, Background } // OSC 10, OSC 11
 ```
 
-`CursorPosition` is 0-based, as the library's positions are. `XtGetTcap` holds the name and value
-decoded from hex, with no value when the terminal doesn't know the name. `Color` scales each channel
-to 8 bits, whatever number of hex digits the terminal sent. The theme reports of mode 2031
-(`CSI ? 997 ; 1 n` and `; 2 n`) come whether or not a query was sent, so they decode as
-`Event::ColorScheme`.
+`CursorPosition` uses zero-based coordinates like the rest of the library. `XtGetTcap` contains
+the name and value decoded from hex. The value is absent if the terminal doesn't recognize the
+name. `Color` scales each channel to 8 bits regardless of how many hex digits the terminal sends.
+
+Mode 2031 theme reports (`CSI ? 997 ; 1 n` and `; 2 n`) can arrive without a query, so the
+decoder delivers them as `Event::ColorScheme`.
 
 ## Windows input records
 
-In `event::records`, compiled on every system so the decoder's tests run everywhere. The unsafe code
-in `sys/windows/console.rs` only copies the fields of each `INPUT_RECORD` into these, and the reader
+`event::records` builds on every system so the decoder tests can run anywhere. The unsafe code in
+`sys/windows/console.rs` only copies fields from each `INPUT_RECORD` into these types. The reader
 drops menu records.
 
 ```rust
@@ -114,7 +121,7 @@ pub(crate) struct KeyRecord {
 }
 
 pub(crate) struct MouseRecord {
-    pub(crate) column: u16, // relative to the window, which the reader works out
+    pub(crate) column: u16, // the reader converts this to a window-relative column
     pub(crate) row: u16,
     pub(crate) button_state: u32,
     pub(crate) control_state: u32,
@@ -122,7 +129,7 @@ pub(crate) struct MouseRecord {
 }
 
 pub(crate) struct WindowSizeRecord {
-    pub(crate) size: Size, // the window's size, which the reader reads, not the record's buffer size
+    pub(crate) size: Size, // the reader queries the window size instead of using the buffer size
 }
 
 pub(crate) struct FocusRecord {
@@ -130,18 +137,20 @@ pub(crate) struct FocusRecord {
 }
 ```
 
-A key record with a repeat count of n gives n events, AltGr arrives as Ctrl+Alt with a printable
-character and decodes as that character, and a `WindowSizeRecord` gives `Event::Resize`. A modifier
-or lock key pressed or released alone, and the keypad's middle key, are dropped as crossterm drops
-them, and with `all_keys` they give their key codes. An Alt code (Alt held while digits are
-typed on the keypad) gives its character when Alt comes up.
+A key record with repeat count n produces n events. AltGr arrives as Ctrl+Alt with a printable
+character and decodes as that character. A `WindowSizeRecord` produces `Event::Resize`.
+
+By default the decoder follows crossterm and drops isolated presses and releases of modifier and
+lock keys. It also drops the middle key on the keypad. With `all_keys` enabled the decoder
+reports their key codes. When you hold Alt and type digits on the keypad, the resulting character
+arrives on Alt release.
 
 ## The encoder
 
-In `output::encode`. The diff and the encoder work on two buffers of the same area.
+The diff and the encoder in `output::encode` work on two buffers of the same area.
 
 ```rust
-pub(crate) struct Encoder { /* the terminal's cursor place, shape and visibility, and link ids */ }
+pub(crate) struct Encoder { /* pen and cursor state (position, shape, and visibility) */ }
 
 impl Encoder {
     pub(crate) fn new() -> Self;
@@ -172,40 +181,49 @@ pub struct FrameStats {
 }
 ```
 
-- `encode` appends to `out` the packet that takes the terminal from `prev` to `next` and puts the
-  cursor where `cursor` says, or hides it when there's none. It appends nothing when nothing changed,
-  and the caller then sends no packet. The encoder keeps what the terminal shows besides the cells
-  (where its cursor is, its shape and visibility, and the ids of links it has seen), which two
-  buffers alone can't say.
-- `encode_regions` is the partial frame. It compares `before` and `after` inside `regions`, and
-  `before` may hold anything outside them. `after` was drawn under a clip of the regions
-  (`Buffer::set_clip`), which drops writes to cells outside them but writes a wide character that
-  starts inside whole, and breaks one that starts outside when a write covers part of it. The
-  buffer records the cells outside that this changed, and `encode_regions` writes them too, with
-  any wide character, in either buffer, that crosses a region's edge.
-- `redraw` makes the next `encode` a full redraw, which clears the screen, ignores `prev`, writes
-  every cell that isn't blank and sends the cursor's state and the pen again.
-- Rows a widget noted as moved (`Buffer::note_scroll`) are scrolled the same way where
-  `Capabilities::scroll_regions` is `Yes`, when that writes fewer bytes than the plain diff. Each
-  row is costed by the runs `diff_row` gives for it, against the row it's compared with with and
-  without the scroll.
-- `set_scroll_detection` turns on looking for rows that moved when more than half of a frame's
-  rows changed. When scrolling a region of rows saves bytes, the terminal scrolls them itself
-  (`DECSTBM`, then delete or insert lines with `CSI n M` or `CSI n L` at the region's top, which
-  every VT102 descendant has, the Linux console too) and only the rest is written. `Terminal` doesn't
-  turn it on. The bench reaches it through the `unstable-encoder` feature.
+`encode` appends a packet to `out` to update the terminal from `prev` to `next`. It positions the
+cursor as requested or hides it if `cursor` is `None`. If nothing changed, the encoder appends
+nothing and the caller sends no packet. The encoder tracks the cursor's position, shape, and
+visibility separately from the two buffers. It derives link IDs from the URLs so the same link
+keeps its ID across rows and frames.
 
-`Cursor` is the frame's cursor request (`position`, `shape`, `blinking`), and `FrameStats` reaches the
-program in `CompletedFrame`.
+For a partial frame, `encode_regions` compares `before` and `after` inside `regions`. The rest of
+`before` needn't contain valid screen data. `Buffer::set_clip` restricts writes to `after` to
+those regions with two exceptions for wide characters:
+
+- A character starting inside a region is written in full.
+- Overwriting part of a character that starts outside a region breaks up that character.
+
+The buffer records any cells changed outside the regions. `encode_regions` writes those cells too
+and includes wide characters that cross a region boundary in either buffer.
+
+`redraw` forces a full redraw on the next `encode`. The encoder ignores `prev`, clears the screen,
+and writes all nonblank cells. It also resends the cursor state and pen settings.
+
+When `Capabilities::scroll_regions` is `Yes`, the encoder considers scrolling rows a widget
+reports as moved through `Buffer::note_scroll`. For each row it compares the cost of the runs
+from `diff_row` with and without scrolling. It scrolls only if that saves bytes over a plain
+diff.
+
+`set_scroll_detection` enables a search for moved rows when more than half the rows in a frame
+have changed. If scrolling saves bytes, the encoder sets the scroll region with `DECSTBM` and
+deletes or inserts lines at the top with `CSI n M` or `CSI n L`. Every VT102 descendant supports
+this, including the Linux console. The terminal scrolls the rows itself and the encoder writes
+only the remaining changes. `Terminal` leaves detection off. The benchmark enables it through the
+`unstable-encoder` feature.
+
+`Cursor` specifies the frame's cursor `position`, `shape`, and `blinking` setting. The program
+receives `FrameStats` in `CompletedFrame`.
 
 ## The writer
 
-In `output::writer`. One thread owns the output handle (`/dev/tty` or standard output on Unix, the
-console's output on Windows), and packets queue behind one mutex that is never held across a write.
-Clones of a `Writer` share the queue and the thread, which ends when the last clone is dropped.
+In `output::writer` one thread owns the output handle. On Unix it's `/dev/tty` or standard
+output. On Windows it's the console output handle. A single mutex protects the packet queue. The
+writer releases it before writing. Clones of a `Writer` share the queue and thread. Dropping the
+last clone ends the thread.
 
 ```rust
-pub(crate) struct Writer { /* the queue, shared with the thread */ }
+pub(crate) struct Writer { /* queue shared with the writer thread */ }
 
 impl Writer {
     pub(crate) fn spawn(out: impl Write + Send + 'static, reset: Vec<u8>) -> io::Result<Self>;
@@ -217,37 +235,40 @@ impl Writer {
     pub(crate) fn set_reset(&self, reset: Vec<u8>);
     pub(crate) fn ticket(&self) -> Ticket;
     pub(crate) fn close(&self, tail: &[u8]) -> (Ticket, bool);
-    pub(crate) fn wait(&self, ticket: Ticket, timeout: Duration) -> Finish; // Written, Failed, TimedOut
+    pub(crate) fn wait(&self, ticket: Ticket, timeout: Duration) -> Finish; // Written, Failed, or TimedOut
     pub(crate) fn takeover(&self) -> Takeover;
     pub(crate) fn failure(&self) -> Option<Failure>; // Gone(io::ErrorKind) or Died
 }
 ```
 
-- `spawn` takes the output handle and the reset packet, and `set_reset` replaces the reset once the
-  probe has decided what to turn on.
-- `is_idle` is the check behind `Drawn::Held`, and `written` completes when it turns true. It wakes
-  every task waiting on it, on any executor.
-- `send` queues a packet. Frames, out-of-band commands and probe queries all go through it, in order.
-  It fails once the writer failed, and drops the packet after `close`.
-- `spare_buffer` returns a written packet's buffer, emptied, so a frame reuses it rather than
-  allocating.
-- `busy_since` is when the write in progress began, for a program's watchdog.
-- `ticket` stands for everything sent so far, and `wait` says what became of it within the timeout.
-- `close` drops the packets not yet started, then queues the reset and the program's `tail`, and says
-  whether this call ended the output. Its ticket counts as written only once the reset is.
-- `takeover` gives what writes CAN, ST and the reset from a thread of its own when the writer is
-  stuck or died, with a record outside the writer's lock, so the reset is never written twice.
-  `RestoreHandle` (`Clone + Send + Sync`) keeps one, and its `restore_now(timeout)` uses it.
-- `failure` is set once a write fails or the thread ends. The terminal ends the event stream then.
+- `spawn` takes the output handle and reset packet. `set_reset` replaces the packet once the
+  probe determines which features to enable.
+- `is_idle` determines whether `draw` returns `Drawn::Held`. When the writer becomes idle,
+  `written` completes and wakes every waiting task on any executor.
+- `send` queues frames, out-of-band commands, and probe queries in order. It fails after a writer
+  failure and discards packets after `close`.
+- `spare_buffer` returns the empty buffer of a packet already written. The next frame can reuse
+  it without allocating.
+- `busy_since` returns the start time of the current write for the program's watchdog.
+- `ticket` covers everything sent so far. `wait` returns `Finish::Written`, `Finish::Failed`, or
+  `Finish::TimedOut` for that ticket.
+- `close` discards packets the writer hasn't started, then queues the reset and the program's
+  `tail`. It reports whether this call ended output. Its ticket counts as written only after the
+  writer writes the reset.
+- `takeover` returns a handle for sending CAN, ST, and the reset from a separate thread if the
+  writer stalls or dies. A record outside the writer's lock prevents duplicate resets.
+  `RestoreHandle` (`Clone + Send + Sync`) keeps this handle for `restore_now(timeout)`.
+- `failure` records a failed write or the end of the writer thread. The terminal then ends the
+  event stream.
 
 ## The reader
 
-In `sys::unix`, `sys::macos` and `sys::windows`, behind one interface. It shares its results with
-the program's thread through `Shared`.
+`sys::unix`, `sys::macos`, and `sys::windows` expose a common reader interface. The reader passes
+results to the program thread through `Shared`.
 
 ```rust
 pub(crate) struct Shared {
-    pub(crate) events: EventQueue, // Mutex<VecDeque<Event>>, a Condvar, the pending Wakers, closed
+    pub(crate) events: EventQueue, // Mutex<VecDeque<Event>>, Condvar, pending Wakers, and closed flag
     pub(crate) replies: ReplySlot, // Mutex and Condvar, open only while the probe waits
     size: AtomicU32,               // width << 16 | height, through size() and set_size()
     redraw: AtomicBool,            // through request_redraw() and take_redraw()
@@ -258,11 +279,11 @@ pub(crate) struct Reader { /* the thread's handle and its wake pipe or event */ 
 impl Reader {
     pub(crate) fn spawn(
         input: OwnedFd,
-        decoder: impl Decode, // feed, has_pending, flush_pending and expect, as Decoder has
+        decoder: impl Decode, // Decoder methods include feed, has_pending, flush_pending, and expect
         shared: Arc<Shared>,
         escape_timeout: Duration,
-        signals: Signals,     // pipes for SIGWINCH, SIGCONT, SIGTSTP and the ending signals
-        hooks: Hooks,         // what to do on SIGCONT, SIGTSTP and an ending signal
+        signals: Signals,     // pipes for SIGWINCH, SIGCONT, SIGTSTP, and termination signals
+        hooks: Hooks,         // handlers for SIGCONT, SIGTSTP, and termination signals
     ) -> io::Result<Self>;
     pub(crate) fn expect(&self, query: Query);
     pub(crate) fn cancel_expected(&self);
@@ -274,44 +295,49 @@ impl Reader {
 }
 ```
 
-On Unix, `restore::screen::Screen` puts these together. `Screen::open_with` takes the terminal
-(raw mode, the writer, the reader) and `enable` sends the setup the probe's answers decided on. It
-also closes the terminal, suspends it, and lends it to another program with `release` and
-`reacquire`. A writer that fails ends the events.
+On Unix, `restore::screen::Screen` coordinates the reader and writer. `Screen::open_with` puts
+the terminal in raw mode and starts both threads. `enable` sends the setup commands selected from
+the probe results. `Screen` also handles closing and suspending the terminal. `release` and
+`reacquire` let another program use it temporarily. A writer failure ends the event stream.
 
-Each turn of the reader's loop does these steps.
+On each iteration the reader does the following:
 
-1. Wait on the input, the signal pipe and the wake pipe, with no timeout, or with the escape timeout
-   while the decoder has a sequence pending. Each pipe keeps a writer while the reader waits on
-   it, since a pipe without one is ready at every wait.
-2. Read what's ready (up to 4 KiB, or up to 64 records on Windows), take the queries `expect` and
-   `cancel_expected` queued and a new escape timeout, then decode.
-3. Queue the events, notifying the condvar and waking every stored waker. Put replies in the reply
-   slot when it's open, and drop them otherwise.
-4. When the turn read no input, whatever else woke the reader, call `flush_pending` once the
-   escape timeout has passed, and `flush_held` once the input has been silent for a second with
-   something held.
-5. On SIGWINCH or a window size record, store the new size, ask for a full redraw and queue
-   `Event::Resize`. On SIGTSTP, call the `stop` hook, which gives the terminal back, stops the
-   process with SIGSTOP and takes the terminal back once it runs again, then queue
-   `Event::Resumed`. On a SIGCONT that came without it, call `resume`, which sends the reset and
-   the setup again and applies raw mode, and queue `Event::Resumed`. Either asks for a full
-   redraw. On an ending signal, call `end`, which gives the terminal back and lets the signal end
-   the program.
-6. When the input closes or fails, or the thread ends, mark the queue closed, so `Events` ends.
+1. Wait for input, a signal, or a wakeup. On Unix each pipe keeps a writer open because a pipe
+   without a writer is always ready. The wait has no timeout unless the decoder is waiting for
+   more input. A pending sequence uses the escape timeout.
+2. Read up to 4 KiB of input or up to 64 records on Windows. Apply any queued `expect` and
+   `cancel_expected` requests and any new escape timeout before decoding.
+3. Queue events, notify the condition variable, and wake every stored waker. Send replies to the
+   reply slot if open and discard them otherwise.
+4. If the reader got no input, check the timeouts regardless of what woke it. Call
+   `flush_pending` after the escape timeout and `flush_held` after a second of silence with input
+   held.
+5. Handle signals and window size changes as described below.
+6. Close the queue when input ends or fails or the reader thread exits. This ends the `Events`
+   stream.
 
-What `expect`, `cancel_expected` and `set_escape_timeout` ask for applies to everything the reader
-reads after the call, however late its thread runs, so calling `expect` before the query is written
-is enough. `park` and `unpark` hold the reader still while another program has the terminal.
-`wait_for_stop` is how a suspend, which sends SIGTSTP to the process group, waits for the reader to
-handle it. `stop` ends the thread at close.
+SIGWINCH or a window size record updates the stored size, requests a full redraw, and queues
+`Event::Resize`. An ending signal calls `end` to restore the terminal and let the signal
+terminate the program.
+
+On SIGTSTP the reader calls the `stop` hook to restore the terminal and stop the process with
+SIGSTOP. When the process resumes, the hook takes control of the terminal again. On a SIGCONT
+that arrives without a SIGTSTP, the reader calls `resume` to resend the reset and setup and apply
+raw mode. Both paths queue `Event::Resumed` and request a full redraw.
+
+`expect`, `cancel_expected`, and `set_escape_timeout` apply to all input read after the call
+regardless of when the reader thread runs. Calling `expect` before writing the query is enough.
+
+`park` and `unpark` pause and restart the reader while another program uses the terminal. A
+suspend sends SIGTSTP to the process group and calls `wait_for_stop` to wait for the reader to
+handle it. `stop` ends the reader thread at close.
 
 ## The console on Windows
 
-In `sys::windows`. The calls into the console API are in `console.rs`, the only unsafe code on
-Windows. The rest works through two traits, `Console` (its modes, its window, a handle for the
-writer, the reader's end) and `Input` (wait, read, whether more is ready), so it's tested on every
-system against a console played in memory.
+In `sys::windows` only `console.rs` calls the console API and uses unsafe code. Two traits let
+tests run the rest of the module against an in-memory console on any system. `Console` provides
+the modes, window, writer handle, and reader input. `Input` lets the reader wait for input, read
+it, and check whether more is ready.
 
 ```rust
 pub(crate) type Screen = ScreenOn<WinConsole>; // CONIN$ and CONOUT$, opened with OpenOptions
@@ -324,46 +350,56 @@ impl<C: Console> ScreenOn<C> {
     pub(crate) fn set_input(&self, mode: InputMode) -> io::Result<()>; // Records or Vt
     pub(crate) fn restore_on_console_events(&self) -> io::Result<()>;
     // writer, shared, window_size, restore_handle, draw_here, expect, cancel_expected,
-    // set_escape_timeout, suspend (Unsupported) and close, as on Unix
+    // set_escape_timeout, suspend, and close as on Unix. Here suspend returns Unsupported.
 }
 ```
 
-- `open` saves the console's input and output modes and sets them for the program. Input has no line
-  editing, echo or processed input, so keys arrive one at a time and Ctrl+C is a key. Output reads
-  escape sequences, without the line feed that also returns the cursor. Closing puts back exactly
-  what was found. The code pages never change, since the writer writes UTF-16 with `WriteConsoleW`,
-  converting each packet from UTF-8.
-- `set_enabled` takes mouse records, with the console's quick edit off, when the mouse is on, and
-  leaves quick edit as found when it's off, so the user can still select text. Focus records become
-  events only when focus reports are on, since the console sends them regardless.
-- The reader waits on the console's input and a wake event with `WaitForMultipleObjects`, and reads
-  up to 64 records with `ReadConsoleInputW`. Mouse coordinates are made the window's, and a window
-  size record reads the window's size, not the buffer's.
-- In `InputMode::Records` keys decode as key records. In `InputMode::Vt` each key-down record's
-  character is a byte of what the terminal sent, so replies, the kitty protocol and bracketed paste
-  decode as on Unix. The Alt key's release carries one too, since a pseudoconsole delivers a
-  character its keyboard layout has no key for as an Alt code. `Terminal` probes in `Vt`, where
-  the console's answers decode as replies, and then switches to `Records`. A probe left
-  unanswered keeps `Vt` 200 ms longer first. One that DA1 answered waits until no reply has come
-  for 50 ms, 200 ms at most, since the system's pseudoconsole answers DA1 itself and passes some
-  queries on to its terminal, whose answers come after DA1's.
-- In `Records`, records that carry what a terminal sent rather than a key typed go to the byte
-  decoder for the whole session. Those are records with no virtual key, an ESC key-down that more
-  character records follow in the same read, and what comes while the byte decoder holds a sequence.
-  A late reply is then dropped rather than typed, and keys typed during the probe decode as the keys
-  they were.
-- The kitty keyboard flags are pushed only in `Vt`, since under a pseudoconsole the push reaches the
-  terminal, which would then send keys a records client can't take. `caps.keyboard` is
-  `ConsoleRecords` on Windows.
-- `restore_on_console_events` installs a handler with `SetConsoleCtrlHandler`, once, so the console
-  window closing, Ctrl+Break, logoff and shutdown give the console back before Windows ends the
-  process.
+`open` saves the console's input and output modes. It disables line editing, echo, and processed
+input so keys arrive individually and Ctrl+C arrives as a key. Output interprets escape sequences
+without making a line feed also return the cursor to the start of the line. Closing restores the
+original modes exactly. The writer converts each UTF-8 packet to UTF-16 and calls
+`WriteConsoleW`, so the code pages never change.
 
-`tests/conpty.rs` runs programs on a pseudoconsole on Windows, with the emulator on its terminal
-side, through portable-pty. A `conpty.dll` and `OpenConsole.exe` copied beside the test binary
-make it the pseudoconsole Windows Terminal ships rather than the system's. The tests that need a
-real console window are in `sys/windows/tests.rs`, ignored unless run with `--ignored`. Two of them
-record what a console and a pseudoconsole deliver for each query, typed key and terminal's bytes,
-read by read, and what the reader makes of it. `.github/workflows/windows-console.yml` runs them
-on Windows Server 2022 and 2025, in the runner's console, a conhost window and Windows Terminal,
-and with both pseudoconsoles, and keeps what they print.
+When mouse input is on, `set_enabled` enables mouse records and disables Quick Edit. Otherwise it
+leaves Quick Edit as it was so users can still select text. The console sends focus records
+regardless of the settings. Termelon converts them to events only if focus reports are on.
+
+The reader waits on console input and a wake event with `WaitForMultipleObjects`. It reads up to
+64 records with `ReadConsoleInputW` and converts mouse coordinates to window coordinates. On a
+window size record it reads the window size rather than the buffer size.
+
+`InputMode::Records` decodes keys as key records. In `InputMode::Vt` each key-down record carries
+a character from the terminal's byte stream, so replies, the kitty protocol, and bracketed paste
+decode as on Unix. An Alt release can carry a character too. A pseudoconsole sends an Alt code
+for a character the keyboard layout can't produce.
+
+`Terminal` probes in `Vt` so the decoder recognizes console replies. It then switches to
+`Records`. If the probe gets no answer, it stays in `Vt` for another 200 ms. After a DA1 reply it
+waits for 50 ms without another reply, up to 200 ms in all. The system pseudoconsole answers DA1
+itself but forwards some queries to the terminal. Those replies arrive after DA1.
+
+Even in `Records`, the reader passes records that carry terminal output rather than typed keys to
+the byte decoder throughout the session. This includes records without a virtual key, an ESC
+key-down followed by more character records in the same read, and any records that arrive while
+the byte decoder holds a sequence. The decoder discards late replies instead of treating them as
+keystrokes. Keys typed during the probe still decode as keys.
+
+Termelon pushes kitty keyboard flags only in `Vt`. In a pseudoconsole the push reaches the
+terminal and would make it send keys a records client can't handle. On Windows `caps.keyboard` is
+`ConsoleRecords`.
+
+`restore_on_console_events` calls `SetConsoleCtrlHandler` to install a handler once. It restores
+the console before Windows terminates the process on window close, Ctrl+Break, logoff, or
+shutdown.
+
+On Windows `tests/conpty.rs` uses portable-pty to run programs on a pseudoconsole with the
+emulator on the terminal side. Copy `conpty.dll` and `OpenConsole.exe` beside the test binary to
+use Windows Terminal's pseudoconsole instead of the system's.
+
+Tests that need a real console window live in `sys/windows/tests.rs`. Run them with `--ignored`.
+Two tests record the console and pseudoconsole responses to each query, typed key, and sequence of
+terminal bytes. They record each read and how the reader decoded it.
+
+`.github/workflows/windows-console.yml` runs the tests on Windows Server 2022 and 2025 in the
+runner's console, a conhost window, and Windows Terminal. It covers both pseudoconsoles and saves
+the test output.

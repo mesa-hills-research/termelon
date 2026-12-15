@@ -10,17 +10,19 @@ use crate::layout::{Position, Rect};
 
 use super::Widget;
 
-/// The rows of a feed's items, which a [`FeedView`] measures and draws.
+/// The source of rows for a [`FeedView`].
 ///
-/// [`Measure::height`] gives an item's height at the width [`set_width`](Self::set_width) last
-/// gave, and [`Measure::mark_at`] and [`Measure::resolve`] keep the reader's text on its row when
-/// the width changes. Wrapping is the usual measure, and a source that keeps each item's wrapped
-/// rows until the width or the item changes draws a frame for the cost of the items on screen.
+/// [`Measure::height`] returns an item's height at the width last passed to
+/// [`set_width`](Self::set_width). [`Measure::mark_at`] and [`Measure::resolve`] keep the same
+/// text on the reader's row when that width changes.
+///
+/// Most sources measure by wrapping text. Cache each item's wrapped rows until the item or width
+/// changes to keep the cost of drawing a frame proportional to the visible items.
 pub trait FeedRows<K>: Measure<K> {
-    /// Measures and draws at `width` columns from now on. The view calls it before its first
-    /// frame and whenever its width changes, and counts every height as a hint from then on.
-    /// Whatever else changes what the source measures, such as another width set from outside
-    /// or a new theme, calls [`Feed::set_geometry`] on [`FeedView::feed_mut`].
+    /// Sets the width for measuring and drawing to `width` columns. The view calls this before
+    /// its first frame and whenever the width changes. It then treats all heights as estimates.
+    /// If something else affects measurement (for example, an external width change or a new
+    /// theme), call [`Feed::set_geometry`] on [`FeedView::feed_mut`].
     fn set_width(&mut self, width: u16);
 
     /// Draws the rows `rows` of the item into `area`, with row `rows.start` on the area's first
@@ -30,12 +32,14 @@ pub trait FeedRows<K>: Measure<K> {
 
 /// A [`Feed`] drawn into an area, for long, live lists such as a transcript.
 ///
-/// Each frame draws the items the reader's place shows, measuring only those and the ones a
-/// scroll crosses. Items that come, go or grow off screen leave the screen as it was, a width change keeps the text at the top,
-/// and following the end keeps its last row on the area's last. When the rows moved since the
-/// last frame, as they do on a scroll, the view says so with
-/// [`Buffer::note_scroll`](crate::Buffer::note_scroll), so a terminal that can scroll a region
-/// gets the rows that came in and no others.
+/// Each frame draws visible items and measures only those and the items crossed while scrolling.
+/// Adding, removing, or expanding items off screen leaves the screen unchanged. Marks keep the
+/// same text at the top after a width change. Following the end keeps the last item aligned with
+/// the bottom of the area by default.
+///
+/// When rows move between frames, the view calls
+/// [`Buffer::note_scroll`](crate::Buffer::note_scroll). A terminal that supports scroll regions
+/// can then scroll the rows itself so only the new rows need to be sent.
 ///
 /// The application keeps its items and reports what happens to them through
 /// [`feed_mut`](Self::feed_mut), and passes a [`FeedRows`] to draw with.
@@ -151,9 +155,9 @@ impl<K> FeedView<K> {
         self.area
     }
 
-    /// Draws the feed into `area` of `buf` with `rows`, and returns what it showed. Rows below
-    /// the feed's end are left as they are, which is blank in a full frame. An empty area shows
-    /// no items and lays out nothing, so a scroll waits for the area to come back.
+    /// Draws the feed in `area` of `buf` using `rows` and returns the resulting placement. Rows
+    /// below the end stay untouched. In a full frame they're blank. An empty area shows no items
+    /// and skips layout, so pending scrolls wait until the area is nonempty.
     pub fn render(
         &mut self,
         area: Rect,
@@ -198,12 +202,14 @@ impl<K> FeedView<K> {
         &self.shown
     }
 
-    /// Lays out the frame that [`render`](Self::render) into `area` would draw, without
-    /// drawing it, so the application can act on that frame first, such as following again in
-    /// place where it shows the end. [`placement`](Self::placement) and [`area`](Self::area)
-    /// stay at the frame last drawn. The render after it lays out again, which gives the same
-    /// rows unless the feed changed in between, with an outcome of its own. An empty area lays
-    /// out nothing and gives the last frame drawn.
+    /// Lays out the frame that [`render`](Self::render) would draw in `area` without drawing it.
+    /// This lets the application act on the layout first. For example, it can follow in place if
+    /// the end is visible.
+    ///
+    /// [`placement`](Self::placement) and [`area`](Self::area) still describe the last frame
+    /// drawn. The next render performs a new layout with its own outcome. It produces the same
+    /// rows unless the feed changed in the meantime. An empty area skips layout and returns the
+    /// last frame drawn.
     pub fn layout(&mut self, area: Rect, rows: &mut impl FeedRows<K>) -> &Placement {
         if area.is_empty() {
             return &self.shown;
@@ -248,8 +254,8 @@ impl<K> FeedView<K> {
             .map(|placed| (placed.item, u32::try_from(y - placed.y).unwrap_or(0)))
     }
 
-    /// The selection's end at `position` in the last frame, which names content rather than a
-    /// row, so it keeps its text when the view changes width.
+    /// Returns the selection endpoint at `position` in the last frame. It identifies content
+    /// rather than a screen row so it keeps the same text after a width change.
     pub fn point_at(&self, position: Position, rows: &mut impl FeedRows<K>) -> Option<Point> {
         let (item, row) = self.item_at(position)?;
         let area = self.area?;
@@ -285,7 +291,7 @@ impl<K> FeedView<K> {
     }
 }
 
-/// A [`FeedView`] with what draws its rows, as a [`Widget`].
+/// A [`FeedView`] and its row source wrapped as a [`Widget`].
 struct Drawn<'a, K, R> {
     view: &'a mut FeedView<K>,
     rows: &'a mut R,

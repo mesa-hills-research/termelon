@@ -1,10 +1,11 @@
-//! VTE, the engine of GNOME Terminal, Tilix and xfce4-terminal, through a small GTK program.
+//! VTE, the engine of GNOME Terminal, Tilix, and xfce4-terminal, through a small GTK program.
 //!
-//! `tools/harness/vte/harness-vte.py` puts a `Vte.Terminal` in an offscreen window, runs the
-//! program in it, and answers requests as JSON lines. It reads the screen with
-//! `get_text_format(HTML)`, whose colours come as RGB with dim and reverse applied, after setting
-//! xterm's palette with black on white. It needs Python's GObject bindings and VTE 2.91 (VTE 0.76
-//! or later, for `get_text_format`), and a display.
+//! `tools/harness/vte/harness-vte.py` runs the program inside a `Vte.Terminal` in an offscreen
+//! window and answers requests with one JSON object per line. It sets xterm's palette with black
+//! on white. `get_text_format(HTML)` returns RGB colours after applying dim and reverse.
+//!
+//! The driver needs Python's GObject bindings, VTE 2.91, and a display. `get_text_format`
+//! requires VTE 0.76 or later.
 
 use std::path::{Path, PathBuf};
 

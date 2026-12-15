@@ -1,4 +1,4 @@
-//! Positions, sizes and rectangles of cells.
+//! Positions, sizes, and rectangles of cells.
 //!
 //! Columns grow to the right and rows down from 0 at the top-left. Every method saturates at
 //! `u16::MAX` rather than overflowing or panicking, so a rectangle near the edge of the coordinate
@@ -261,7 +261,7 @@ impl Rect {
         }
     }
 
-    /// Its rows, from the top, each a rectangle one row high.
+    /// Iterates over the rows from the top. Each row is a rectangle one cell high.
     pub const fn rows(self) -> Rows {
         Rows {
             rect: self,
@@ -270,7 +270,7 @@ impl Rect {
         }
     }
 
-    /// Its columns, from the left, each a rectangle one column wide.
+    /// Iterates over the columns from the left. Each column is a rectangle one cell wide.
     pub const fn columns(self) -> Columns {
         Columns {
             rect: self,
@@ -452,17 +452,17 @@ pub enum Constraint {
 ///
 /// The solver takes one pass, so the same constraints always give the same areas.
 ///
-/// 1. `Length(n)`, `Min(n)` and `Max(n)` start at n cells, `Percentage` and `Ratio` at their part
-///    of the area, and `Fill` at none.
-/// 2. When those overflow the area, `Percentage`, `Ratio` and `Max` shrink first, then `Length` and
-///    `Min`. In each group the last constraints shrink first, each to nothing before the one before
-///    it shrinks.
-/// 3. Otherwise the space left goes to the `Fill` constraints by weight. With no `Fill` (or only
-///    zero weights), the `Min` constraints share it equally.
-/// 4. Space nothing takes stays empty after the last area.
+/// 1. `Length(n)`, `Min(n)`, and `Max(n)` start at `n` cells. `Percentage` and `Ratio` start at
+///    their share of the area. `Fill` starts at zero.
+/// 2. If the total exceeds the available space, shrink `Percentage`, `Ratio`, and `Max` first,
+///    then `Length` and `Min`. Work backwards within each group. Reduce each size to zero before
+///    shrinking the preceding one.
+/// 3. Distribute any space left among the `Fill` constraints by weight. If there are none or all
+///    weights are zero, divide it equally among the `Min` constraints.
+/// 4. Leave any unused space after the last area.
 ///
-/// Shares are rounded down, and the cells left over go one each to the first constraints that
-/// take a share.
+/// Round shares down and give one leftover cell to each of the first constraints that take a
+/// share.
 ///
 /// ```
 /// use termelon::layout::{Constraint, Layout, Rect};
@@ -484,7 +484,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Areas stacked from the top, each as wide as the rectangle.
+    /// Stacks areas from the top. Each spans the full width of the rectangle.
     pub fn vertical<I>(constraints: I) -> Self
     where
         I: IntoIterator,
@@ -496,7 +496,7 @@ impl Layout {
         }
     }
 
-    /// Areas side by side from the left, each as tall as the rectangle.
+    /// Places areas side by side from the left. Each spans the full height of the rectangle.
     pub fn horizontal<I>(constraints: I) -> Self
     where
         I: IntoIterator,
@@ -508,7 +508,7 @@ impl Layout {
         }
     }
 
-    /// The areas, one for each constraint, in order.
+    /// Returns one area per constraint in the order given.
     pub fn split(&self, area: Rect) -> Vec<Rect> {
         let (start, total) = if self.vertical {
             (area.y, area.bottom() - area.y)

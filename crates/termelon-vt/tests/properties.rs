@@ -1,5 +1,5 @@
-//! Property tests: any input keeps the emulator within bounds, and styled text written with CUP and
-//! SGR reads back cell for cell.
+//! Checks that the emulator stays within bounds on arbitrary input and that styled text written
+//! with CUP and SGR reads back cell for cell.
 
 use proptest::prelude::*;
 use termelon_vt::{Color, Emulator, Profile, Quirk, Style, Underline};

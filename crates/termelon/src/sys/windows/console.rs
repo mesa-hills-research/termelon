@@ -1,7 +1,7 @@
-//! The console API, the only unsafe code on Windows. Each call, and each read of a union field, is
-//! in a block of its own, whose comment names its entry in `docs/why-this-is-safe.md`. This module
-//! copies what the calls give into plain structs and decides nothing, so the logic stays in safe
-//! code that's tested on every system.
+//! Windows console API bindings. All unsafe Windows code in this crate lives here. Each call or
+//! union field read has its own block and a comment that points to `docs/why-this-is-safe.md`.
+//! This module copies results into plain structs. The logic stays in safe code that runs in tests
+//! on every platform.
 #![expect(
     unsafe_code,
     reason = "the console API is reachable only through foreign calls, and its records are unions"
@@ -80,9 +80,9 @@ impl WriteUnits for File {
     fn write_units(&mut self, units: &[u16]) -> io::Result<usize> {
         let count = u32::try_from(units.len()).unwrap_or(u32::MAX);
         let mut written = 0;
-        // SAFETY: [win-write-console] the handle is borrowed for the call, the slice holds at
-        // least `count` units, which bounds what the call reads, `written` is a u32 it writes, and
-        // the reserved pointer is null, as the call requires.
+        // SAFETY: [win-write-console] The handle stays borrowed for the call. The slice holds at
+        // least `count` units and the call reads at most that many. `written` is a writable u32.
+        // The reserved pointer is null as required.
         let ok = unsafe {
             WriteConsoleW(
                 raw(self.as_handle()),
@@ -97,12 +97,12 @@ impl WriteUnits for File {
     }
 }
 
-/// Makes `handler` called, on a thread the system starts, for each console control event
-/// (Ctrl+Break, the console closing, logoff and shutdown).
+/// Registers `handler` for Ctrl+Break, console closure, logoff, and shutdown. The system starts a
+/// thread for each console control event.
 pub(super) fn set_ctrl_handler(handler: extern "system" fn(u32) -> BOOL) -> io::Result<()> {
     let handler = handler as unsafe extern "system" fn(u32) -> BOOL;
-    // SAFETY: [win-ctrl-handler] the handler is a function of the program's, which lives as long
-    // as the process, so the system may call it any time.
+    // SAFETY: [win-ctrl-handler] The handler function lives for the entire process, so the system
+    // can call it at any time.
     check(unsafe { SetConsoleCtrlHandler(Some(handler), 1) })
 }
 
@@ -125,8 +125,8 @@ fn read_records(input: &impl AsHandle, records: &mut Vec<InputRecord>) -> io::Re
     let mut buffer = [INPUT_RECORD::default(); READ_RECORDS];
     let capacity = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
     let mut read = 0;
-    // SAFETY: [win-read-input] the handle is borrowed for the call, the buffer holds `capacity`
-    // records, which bounds what the call writes, and `read` is a u32 it writes.
+    // SAFETY: [win-read-input] The handle stays borrowed for the call. The buffer holds
+    // `capacity` records and the call writes at most that many. `read` is a writable u32.
     let ok = unsafe {
         ReadConsoleInputW(
             raw(input.as_handle()),
@@ -222,8 +222,8 @@ fn wait<const N: usize>(
     let millis = timeout.map_or(INFINITE, |timeout| {
         u32::try_from(timeout.as_millis()).map_or(INFINITE - 1, |ms| ms.min(INFINITE - 1))
     });
-    // SAFETY: [win-wait] the array holds `count` handles, each borrowed for the call, and fewer
-    // than the 64 the call takes.
+    // SAFETY: [win-wait] The array holds `count` handles borrowed for the call. The count is
+    // below the limit of 64.
     let waited = unsafe { WaitForMultipleObjects(count, raws.as_ptr(), 0, millis) };
     match waited {
         WAIT_FAILED => Err(io::Error::last_os_error()),
@@ -305,8 +305,8 @@ pub(crate) mod testing {
         let raws: Vec<INPUT_RECORD> = records.iter().filter_map(to_raw).collect();
         let count = u32::try_from(raws.len()).unwrap_or(u32::MAX);
         let mut written = 0;
-        // SAFETY: [win-write-input] the handle is borrowed for the call, the vector holds `count`
-        // records, which bounds what the call reads, and `written` is a u32 it writes.
+        // SAFETY: [win-write-input] The handle stays borrowed for the call. The vector holds
+        // `count` records and the call reads at most that many. `written` is a writable u32.
         let ok = unsafe {
             WriteConsoleInputW(
                 raw(input.as_handle()),
@@ -377,8 +377,8 @@ pub(crate) mod testing {
         let mut units = vec![0u16; count];
         let length = u32::try_from(units.len()).unwrap_or(u32::MAX);
         let mut read = 0;
-        // SAFETY: [win-read-output] the handle is borrowed for the call, the buffer holds
-        // `length` units, which bounds what the call writes, and `read` is a u32 it writes.
+        // SAFETY: [win-read-output] The handle stays borrowed for the call. The buffer holds
+        // `length` units and the call writes at most that many. `read` is a writable u32.
         let ok = unsafe {
             ReadConsoleOutputCharacterW(
                 raw(output.as_handle()),

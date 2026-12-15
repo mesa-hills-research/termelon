@@ -85,8 +85,8 @@ pub(super) fn dcs(header: &Csi, data: &[u8]) -> Vec<Reply> {
     }
 }
 
-/// One `name=value` of XTGETTCAP, in hex. A capability without a value, such as a flag, has an
-/// empty one, and a name the terminal doesn't know has none.
+/// Decodes one hex-encoded `name=value` pair from XTGETTCAP. A flag or other valueless capability
+/// has an empty value. An unknown name has no value at all.
 fn xtgettcap(entry: &[u8], found: bool) -> Option<Reply> {
     let mut parts = entry.splitn(2, |&byte| byte == b'=');
     let name = from_hex(parts.next()?)?;
@@ -145,9 +145,8 @@ pub(super) fn osc(data: &[u8]) -> Vec<Reply> {
         .collect()
 }
 
-/// A colour in the forms terminals answer with, `rgb:r/g/b` and `rgba:r/g/b/a` with 1 to 4 hex
-/// digits a channel, scaled to 8 bits, and `#rgb` with 1 to 4 digits a channel, which are its
-/// high bits.
+/// Parses a colour reply with 1 to 4 hex digits per channel. In `rgb:r/g/b` and `rgba:r/g/b/a`,
+/// channel values scale to 8 bits. In `#rgb`, the digits give each channel's high bits.
 pub(super) fn color(spec: &[u8]) -> Option<Rgb> {
     let lower = spec.to_ascii_lowercase();
     if let Some(hex) = lower.strip_prefix(b"#") {

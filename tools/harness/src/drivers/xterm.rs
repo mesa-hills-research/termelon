@@ -1,8 +1,8 @@
 //! xterm, under X, read back with its `CSI 10 i` screen dump.
 //!
-//! The program runs under a small shell script that saves its terminal device in a file, so the
-//! driver can write `CSI 10 i` there. xterm then writes `xterm.<date>.xhtml` into its working
-//! directory, the driver's own, with the screen's colours as RGB.
+//! A wrapper script saves the program's terminal device in a file. The driver writes `CSI 10 i`
+//! to that device to request a screen dump. xterm writes `xterm.<date>.xhtml` with RGB colours in
+//! the working directory it shares with the driver.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -80,10 +80,10 @@ pub fn start_command(launch: &Launch, dir: &Path, tty_file: &Path) -> Command {
     command
 }
 
-/// Rebuilds a screen from xterm's XHTML dump, which `html.c` in its source writes. Every cell has
-/// its colours as `rgb()`, bold, italic, underline and strike are classes, each space is a U+00A0
-/// (so a U+00A0 on the screen reads back as a space), and a blinking cell is white on red. Bold
-/// text in the eight basic colours shows their bright versions.
+/// Parses the XHTML dump from xterm's `html.c`. Each cell has `rgb()` colours. CSS classes
+/// indicate bold, italic, underline, and strike. xterm uses U+00A0 for spaces, so a literal
+/// U+00A0 also becomes a space on readback. Blinking cells appear white on red. Bold text in the
+/// eight basic colours uses their bright variants.
 ///
 /// # Errors
 ///

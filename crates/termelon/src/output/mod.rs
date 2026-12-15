@@ -11,7 +11,7 @@ pub(crate) mod writer;
 use crate::buffer::Buffer;
 use crate::layout::Position;
 
-/// The cursor's shape, which terminals draw as a block, an underline or a bar.
+/// The cursor shape. Terminals draw a block, an underline, or a bar.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CursorShape {
     /// The shape the user set in their terminal.
@@ -57,7 +57,8 @@ pub struct FrameStats {
     pub bytes: usize,
 }
 
-/// A frame the terminal took, which lends the buffer it drew and gives the cursor and the stats.
+/// A frame accepted by the terminal. Borrows the rendered buffer and includes the cursor and
+/// frame statistics.
 #[derive(Debug, Clone, Copy)]
 pub struct CompletedFrame<'a> {
     buffer: &'a Buffer,

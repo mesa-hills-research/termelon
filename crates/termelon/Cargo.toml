@@ -42,14 +42,14 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-# The emulator, which reads what the library writes, encodes keys, mouse and pastes for the decoder,
-# and plays a terminal on a pty's other side.
+# The emulator reads library output and encodes keystrokes, mouse events, and pastes for the
+# decoder. It also acts as the terminal on the other end of a pty.
 termelon-vt.workspace = true
 # To check that `Events::next` works inside `tokio::select!`.
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-# A pseudoconsole (ConPTY) for the end-to-end tests on Windows, with the emulator on its terminal side.
+# Windows end-to-end tests connect the emulator to a pseudoconsole (ConPTY).
 portable-pty.workspace = true
 
 [lints]

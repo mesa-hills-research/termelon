@@ -8,18 +8,23 @@
 //! style 0 4 13 fg=#d8dee9 bold
 //! ```
 //!
-//! A frame starts with its `size` line, and frames follow each other. `cursor` is `hidden`, or
-//! `visible` with a shape (`block`, `underline`, `bar` or `default`). A row has at most one `text`
-//! line, a JSON string with the continuation cells of wide characters left out and the trailing
-//! spaces trimmed. A `style` line gives a row, the first column and the column after the last, then
-//! attributes, in this order when written: `fg=`, `bg=`, `ul=`, `underline` or
-//! `underline=double|curly|dotted|dashed`, `bold`, `dim`, `italic`, `blink`, `rapid-blink`,
-//! `reverse`, `hidden`, `strike`, `overline` and `link=<url>`. Colours are `#rrggbb`, `idx:N` or one
-//! of ratatui's names. Columns count cells, and a run may go past the trimmed text.
+//! Each frame begins with `size`. The writer puts each row's `style` lines after its `text` line
+//! and ends every line with a newline.
 //!
-//! The writer puts each row's `style` lines after its `text` line, with every line ending in a newline.
-//! The reader takes the lines of a frame in any order, skips blank lines and lines starting with `#`,
-//! takes a shape after `hidden`, and lets a later `style` line patch over an earlier one.
+//! - `cursor` is `hidden` or `visible` with a shape (`block`, `underline`, `bar`, or `default`).
+//! - Each row has at most one `text` line. The text is a JSON string without trailing spaces or
+//!   the continuation cells of wide characters.
+//! - A `style` line gives the row, starting column, exclusive end column, and attributes. Columns
+//!   count cells. A run can extend beyond the trimmed text.
+//!
+//! Attributes start with `fg=`, `bg=`, and `ul=`. Colours use `#rrggbb`, `idx:N`, or ratatui's
+//! names. Next comes `underline` or `underline=double|curly|dotted|dashed`. The remaining
+//! attributes in order are `bold`, `dim`, `italic`, `blink`, `rapid-blink`, `reverse`, `hidden`,
+//! `strike`, `overline`, and `link=<url>`.
+//!
+//! The reader accepts lines within a frame in any order. It ignores empty lines and lines that
+//! start with `#`. It accepts a shape after `hidden` and applies later `style` lines over earlier
+//! ones.
 
 use std::fmt::{self, Write as _};
 
@@ -104,7 +109,7 @@ fn patch(base: Style, top: Style) -> Style {
 ///
 /// # Errors
 ///
-/// Fails with the line and the reason when a line is unknown, malformed or outside its frame.
+/// Fails with the line and the reason when a line is unknown, malformed, or outside its frame.
 pub(crate) fn parse(input: &str) -> Result<Vec<Frame>, ParseError> {
     let mut frames = Vec::new();
     let mut current: Option<Pending> = None;

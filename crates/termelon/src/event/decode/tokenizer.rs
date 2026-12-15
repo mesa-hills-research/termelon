@@ -1,20 +1,21 @@
 //! Bytes to tokens, in the shape of Paul Williams' VT500 parser, with the changes input needs.
 //!
-//! A terminal's input mixes what the user types with the terminal's own reports, so a few things
-//! differ from a parser of output. An ESC before a key is the Alt prefix, so `ESC` followed by any
-//! byte that starts no sequence is that key with Alt. A sequence cut short by a control byte, an
-//! ESC or a byte past ASCII is dropped and the byte read again, since it's the user's typing. A
-//! string starts only where its first byte fits a report (a digit after `ESC ]`, a parameter or
-//! intermediate after `ESC P`, `G` after `ESC _`), so Alt+], Alt+Shift+P and Alt+_ stay keys, and
-//! `ESC ^` and `ESC X` are always keys.
+//! Terminal input mixes keystrokes and reports. Unlike an output parser, this tokenizer treats
+//! ESC before a key as Alt if the next byte starts no sequence. A control byte, ESC, or a
+//! non-ASCII byte interrupts a sequence. Drop the sequence and read that byte again as user
+//! input.
 //!
-//! The bounds are fixed. Parameters stop at [`MAX_PARAMS`], strings at [`MAX_STRING`] bytes with
-//! the rest dropped to the string's end, and a paste is kept whole until its terminator, or until
-//! it reaches the decoder's paste bound, when what came so far is delivered as a paste of its own.
+//! Start a string only if its first byte could begin a report. Expect a digit after `ESC ]`, a
+//! parameter or intermediate after `ESC P`, or `G` after `ESC _`. This preserves Alt+],
+//! Alt+Shift+P, and Alt+_. Both `ESC ^` and `ESC X` always represent keys.
+//!
+//! Keep up to [`MAX_PARAMS`] parameters and [`MAX_STRING`] bytes per string. Discard excess bytes
+//! through the end of the string. Buffer a paste until the terminator or the decoder's paste
+//! limit. At the limit, deliver the buffered text as a separate paste.
 
 /// The most parameters and sub-parameters a sequence keeps. Later ones are dropped.
 pub(crate) const MAX_PARAMS: usize = 32;
-/// The most bytes an OSC, DCS or APC string keeps. A longer string is dropped whole.
+/// The most bytes an OSC, DCS, or APC string keeps. A longer string is dropped whole.
 pub(crate) const MAX_STRING: usize = 64 * 1024;
 /// What ends a bracketed paste.
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -120,7 +121,7 @@ impl Params {
 /// A control sequence's parts, also used for a DCS string's header.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Csi {
-    /// The private marker (`<`, `=`, `>` or `?`) before the parameters.
+    /// The private marker (`<`, `=`, `>`, or `?`) before the parameters.
     pub(crate) private: Option<u8>,
     pub(crate) params: Params,
     intermediates: [u8; 2],
@@ -195,9 +196,9 @@ pub(crate) enum Token<'a> {
     Control { byte: u8, alt: bool },
     /// ESC with nothing after it, at a flush. With `alt`, two of them.
     Esc { alt: bool },
-    /// A control sequence, `ESC [`, its parameters and its final byte.
+    /// A control sequence, `ESC [`, its parameters, and its final byte.
     Csi { csi: &'a Csi, alt: bool },
-    /// `ESC O`, its parameters if any and its final byte.
+    /// `ESC O`, its parameters if any, and its final byte.
     Ss3 { csi: &'a Csi, alt: bool },
     /// The Linux console's `ESC [ [` and a letter from `A` to `E`, its F1 to F5.
     LinuxFunction { letter: u8, alt: bool },
@@ -306,15 +307,14 @@ impl Tokenizer {
         }
     }
 
-    /// Whether it holds anything: what [`Tokenizer::has_pending`] counts, a sequence with more of
-    /// it, a string, a paste or part of a character.
+    /// Checks for any buffered input. This includes what [`Tokenizer::has_pending`] reports as
+    /// well as longer sequences, strings, pastes, and partial characters.
     pub(crate) fn has_held(&self) -> bool {
         self.state != State::Ground
     }
 
-    /// Gives up on what it holds, as the input has been silent too long for it to be finished.
-    /// What [`Tokenizer::flush`] takes is keys, a paste is delivered as it stands, and anything
-    /// else is dropped. Afterwards nothing is held.
+    /// Clears buffered input after a prolonged silence. Emits keys through [`Tokenizer::flush`]
+    /// and delivers any paste received so far. Discards everything else.
     pub(crate) fn flush_held(&mut self, emit: &mut impl FnMut(Token<'_>)) {
         if self.has_pending() {
             self.flush(emit);
@@ -342,7 +342,7 @@ impl Tokenizer {
     }
 
     /// Takes what [`Tokenizer::has_pending`] counts as keys typed, since no more input follows. A
-    /// sequence with more of it, a string, a paste or part of a character stays, since only a
+    /// sequence with more of it, a string, a paste, or part of a character stays, since only a
     /// split read leaves those unfinished.
     pub(crate) fn flush(&mut self, emit: &mut impl FnMut(Token<'_>)) {
         match self.state {
@@ -529,7 +529,7 @@ impl Tokenizer {
             .and_then(|s| s.chars().next())
         {
             Some(ch) => emit(Token::Char { ch, alt }),
-            // Overlong, a surrogate or past U+10FFFF, dropped.
+            // Overlong, a surrogate, or past U+10FFFF, dropped.
             None => {
                 if alt {
                     emit(Token::Esc { alt: false });
@@ -676,7 +676,7 @@ impl Tokenizer {
         }
     }
 
-    /// `ESC [ M` and what came after it, read as the keys Alt+[, M and those bytes.
+    /// `ESC [ M` and what came after it, read as the keys Alt+[, M, and those bytes.
     fn x10_typed(&mut self, alt: bool, emit: &mut impl FnMut(Token<'_>)) {
         let held = self.x10;
         let len = self.x10_len;
@@ -740,9 +740,8 @@ impl Tokenizer {
         self.clear_buf();
     }
 
-    /// Delivers what a paste past the bound holds, as a paste of its own, and keeps the rest. It
-    /// keeps what may be the start of the terminator, part of a character and a CR that an LF may
-    /// follow, so the next piece takes them whole.
+    /// Emits the buffered part of an oversized paste as a separate paste. Saves a possible
+    /// terminator prefix, a partial character, or a CR that might precede LF for the next chunk.
     fn paste_piece(&mut self, emit: &mut impl FnMut(Token<'_>)) {
         let mut cut = self.buf.len() - (PASTE_END.len() - 1);
         while cut > 0 && self.buf.get(cut).is_some_and(|&byte| byte & 0xc0 == 0x80) {

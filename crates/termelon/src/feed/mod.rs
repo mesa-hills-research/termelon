@@ -1,22 +1,22 @@
-//! A scroll core for long, live feeds, such as a transcript that streams, where nothing that
-//! happens off screen moves what the reader sees.
+//! Scrolling for long, live feeds such as a streaming transcript.
 //!
-//! A [`Feed`] is an ordered list of items, each with a whole-number height in rows. The reader's
-//! place is an item, a row of it and the viewport row that row is on. It's never a distance from
-//! the start, so items that come, go or grow above or below the screen leave it where it is. A
-//! reader who follows the end keeps the place the last frame showed too, which a scroll up starts
-//! from.
+//! A [`Feed`] stores an ordered list of items with heights in whole rows. It tracks the reader's
+//! place by item, row within the item, and row in the viewport rather than by distance from the
+//! start. Adding, removing, or expanding an item off screen leaves the visible rows in place. Even
+//! while following the end, the feed records the reader's position in the last frame so a scroll
+//! up starts there.
 //!
-//! A height is exact once the item was measured at the current geometry (a width, a font), and a
-//! hint until then. [`Feed::layout`] places what the viewport shows, measuring the items it
-//! crosses and no others. Hints decide only where a seek or a scroll longer than the exact limit
-//! lands, and the size of a scrollbar, and [`Feed::sweep`] makes them exact in idle time. A new
-//! width makes every height a hint again without visiting the items, and the reader's row keeps
-//! its text through a mark, a name for that row's content that [`Measure`] gives.
+//! An item's height is an estimate until measured at the current width and font. [`Feed::layout`]
+//! positions visible items and measures only the items it crosses. Estimates affect only
+//! scrollbar size, seeks, and scrolls beyond the exact limit. Use [`Feed::sweep`] in idle time to
+//! replace estimates with exact heights.
 //!
-//! The application reports what happens to its items. [`Change::Appended`] says rows came at an
-//! item's end, [`Change::Reflowed`] that they changed some other way, and
-//! [`Feed::set_height`] gives a height the application knows without measuring.
+//! A width change invalidates all measurements without visiting each item. A mark from
+//! [`Measure`] identifies the content of a row so the reader can keep the same text in view.
+//!
+//! Report new rows at the end of an item with [`Change::Appended`] and other changes with
+//! [`Change::Reflowed`]. Use [`Feed::set_height`] if you already know the new height without
+//! measuring.
 //!
 //! ```
 //! use termelon::feed::{Change, Feed, Measure};
@@ -34,14 +34,14 @@
 //! let mut feed = Feed::new();
 //! let ids: Vec<_> = (0..100).map(|key| feed.push(key, 1)).collect();
 //!
-//! // The reader follows the end, then scrolls up a screen.
+//! // Start at the end and scroll up one screen.
 //! let frame = feed.layout(10, &mut heights);
 //! assert!(frame.following);
 //! feed.scroll_by(-10);
 //! let frame = feed.layout(10, &mut heights);
 //! let top = frame.items[0];
 //!
-//! // An item above the screen grows, and the screen doesn't move.
+//! // The top row stays in place when an item above it grows.
 //! heights.0[5] = 40;
 //! feed.changed(ids[5], Change::Reflowed);
 //! let frame = feed.layout(10, &mut heights);
@@ -72,9 +72,10 @@ pub trait Measure<K> {
     /// The item's exact height.
     fn height(&mut self, key: &K) -> u32;
 
-    /// A name for the content of the item's row `row` that survives a new layout, such as the
-    /// byte of the source the row starts at. A mark should grow down through an item. `None`,
-    /// the default, keeps the row's number instead, which a new width may give other text.
+    /// Returns a mark for the content of `row` that survives a new layout. For example, use the
+    /// starting byte offset in the source. Marks should increase down the item. The default
+    /// returns `None` to keep the row number instead. The same row number may show different text
+    /// after a width change.
     fn mark_at(&mut self, _key: &K, _row: u32) -> Option<u64> {
         None
     }
@@ -85,8 +86,8 @@ pub trait Measure<K> {
     }
 }
 
-/// Where the reader is, exact after a layout. A call that moves the reader, such as removing
-/// their item, leaves a rough place until the next layout.
+/// The reader's position. It's exact after layout. A change that moves the reader (for example,
+/// removing their item) leaves an approximate position until the next layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Anchor {
@@ -101,7 +102,7 @@ pub enum Anchor {
         offset: u32,
         /// The viewport's row it's on, 0 after a layout.
         row: i64,
-        /// The row's mark, which keeps its text at the top when the item's rows change.
+        /// The mark that keeps the same text at the top when the item's rows change.
         mark: Option<u64>,
     },
 }
@@ -164,7 +165,7 @@ pub struct Placement {
 pub enum Change {
     /// Content came at its end, so the rows it had keep their numbers.
     Appended,
-    /// Its rows changed in some other way, such as a fold or a new parse.
+    /// The rows changed in some other way (for example, after folding or reparsing).
     Reflowed,
 }
 
@@ -194,7 +195,7 @@ pub struct Point {
 }
 
 impl Point {
-    /// The point at `column` of the item's row, which `mark` names, or `row` for an item
+    /// Creates a point at `column` in the row identified by `mark`. Uses `row` for an item
     /// without marks.
     pub fn new(item: ItemId, mark: Option<u64>, row: u32, column: u32) -> Self {
         Self {
@@ -212,7 +213,7 @@ struct Place {
     item: ItemId,
     offset: u32,
     row: i64,
-    /// The row's mark, which keeps its text when the item's rows change.
+    /// The mark that keeps the row's text in view when the item's rows change.
     mark: Option<u64>,
     /// The viewport's height the place was laid out at, `None` for a place a call gave.
     seen: Option<u32>,
@@ -237,11 +238,13 @@ impl Place {
         }
     }
 
-    /// The place on a viewport of `viewport` rows of a reader who follows with a gap limit of
-    /// `limit`, in a feed that shows from its start where `start`. A shorter viewport takes the
-    /// blank rows first and moves the rows up by the rest. A taller one moves them back down by
-    /// up to `back` rows, what shorter ones moved them up, and the rest of it is blank rows,
-    /// unless more than the limit, where the rows move down with its bottom.
+    /// Adjusts the reader's position while following the end in a viewport of `viewport` rows.
+    /// `limit` caps the gap and `start` indicates that the start of the feed is visible.
+    ///
+    /// A shorter viewport consumes blank rows first and moves the content up by the remaining
+    /// difference. A taller viewport restores up to `back` rows of earlier upward movement. Extra
+    /// height becomes blank rows unless the gap exceeds the limit. Then the content moves down
+    /// with the bottom of the viewport.
     fn following(self, viewport: u32, back: u32, limit: u32, start: bool) -> Self {
         let seen = self.seen.unwrap_or(viewport);
         let moved = if viewport < seen {
@@ -278,8 +281,8 @@ struct Size {
     shrunk: u32,
 }
 
-/// An ordered list of items, their heights, and the reader's place in them. `K` is the
-/// application's own key for an item, which [`Measure`] gets.
+/// An ordered list of items with their heights and the reader's position. [`Measure`] receives
+/// the application's key `K` for each item.
 pub struct Feed<K> {
     index: Index<K>,
     /// The reader's place, the top row of the last frame or where a call put it. `None` while
@@ -291,7 +294,7 @@ pub struct Feed<K> {
     pending: i64,
     /// The reader's item was removed since the last layout.
     replaced: bool,
-    /// The reader's place came from a jump since the last layout, a removal or a seek, so the
+    /// The reader's place came from a jump since the last layout, a removal, or a seek, so the
     /// end comes down to the viewport's last row if it's above it.
     settle: bool,
     /// The place's rows may have changed since the last layout, so its mark is resolved.
@@ -303,8 +306,8 @@ pub struct Feed<K> {
     exact_limit: Option<u64>,
     /// The most blank rows kept below the end while following.
     gap_limit: u32,
-    /// The rows shorter viewports moved a follower's rows up, which a taller one gives back
-    /// first. It counts from where following last started.
+    /// The number of rows the content moved up as the viewport shrank since following began. A
+    /// taller viewport restores these rows first.
     lifted: u32,
     /// The viewport's height at the last layout.
     viewport: Option<u32>,
@@ -413,11 +416,12 @@ impl<K> Feed<K> {
         }
     }
 
-    /// Removes an item and gives its key back. When the reader's row was in it, the item after
-    /// it takes its place. For a reader above the end, it starts where the removed one started,
-    /// or on the viewport's first row if that was higher, and with no item after it, the end
-    /// comes down to the viewport's last row. The next layout says [`Outcome::Replaced`]. For a
-    /// reader who follows, the item after it stays where it was.
+    /// Removes the item and returns its key. If the reader's row belonged to this item, the next
+    /// item replaces it. While following the end, that item stays in place.
+    ///
+    /// For a reader above the end, the replacement starts where the removed item started or at
+    /// the top of the viewport if the removed item started above it. If there is no next item,
+    /// the end moves down to the last row. The next layout reports [`Outcome::Replaced`].
     pub fn remove(&mut self, item: ItemId) -> Option<K> {
         let cur = self.index.locate(item)?;
         let height = self.index.height(cur);
@@ -488,8 +492,8 @@ impl<K> Feed<K> {
         }
     }
 
-    /// Gives an item's exact height, for one whose owner knows it without measuring, such as
-    /// output that grew by a line. It counts as [`Change::Appended`].
+    /// Sets an exact height without measuring the item. For example, the application may know the
+    /// output grew by one line. This counts as [`Change::Appended`].
     pub fn set_height(&mut self, item: ItemId, height: u32) {
         if let Some(cur) = self.index.locate(item) {
             self.index.set(cur, height);
@@ -504,9 +508,9 @@ impl<K> Feed<K> {
         }
     }
 
-    /// Says that every height may have changed, after another width, font or scale. Each item
-    /// counts its old height until it's measured again. This visits no item, only the index's
-    /// leaves, one for 64 items. Following, the end comes back to the viewport's last row.
+    /// Marks all heights as estimates after a change of width, font, or scale. Each item keeps its
+    /// old height until measured again. Only the index leaves are visited (one per 64 items).
+    /// While following, the end returns to the last row of the viewport.
     pub fn set_geometry(&mut self) {
         self.index.bump_epoch();
         if self.following {
@@ -515,14 +519,15 @@ impl<K> Feed<K> {
         self.resolve = self.place.is_some();
     }
 
-    /// Scrolls by `rows` at the next layout, down when positive. A scroll down stops where the
-    /// end reaches the viewport's last row, and moves nothing where the end is above it already.
-    /// The reader who scrolls down to the end follows it from there, as
-    /// [`follow_in_place`](Self::follow_in_place) does. A scroll up stops following where it
-    /// moves a line, also with the end still in sight, so the rows the reader went back to stay
-    /// where they are as more comes. One that moves nothing, as in a feed that shows from its
-    /// start, leaves the reader following. [`Placement::scrolled`] says how far the lines
-    /// moved.
+    /// Scrolls by `rows` at the next layout. Positive values scroll down until the end reaches
+    /// the last row of the viewport. If the end is already above that row, scrolling down moves
+    /// nothing. Scrolling down to the end follows it from there like
+    /// [`follow_in_place`](Self::follow_in_place).
+    ///
+    /// Scrolling up stops following if it moves even one line, whether or not the end is still
+    /// visible. The lines the reader scrolled back to stay in place as new content arrives. If
+    /// nothing moves because the start is already visible, the reader keeps following.
+    /// [`Placement::scrolled`] reports how far the lines moved.
     pub fn scroll_by(&mut self, rows: i64) {
         self.pending = self.pending.saturating_add(rows);
     }
@@ -541,14 +546,15 @@ impl<K> Feed<K> {
         self.resume = false;
     }
 
-    /// Follows the end from the reader's place, from the next layout, which decides. Where the
-    /// end is in the viewport, the rows stay where they are, with any blank rows below the end.
-    /// Where the blank rows are more than the gap limit, following would bring the end down, so
-    /// the reader doesn't follow.
-    /// They stay above the end, and a scroll down follows once content has filled the blank
-    /// rows to within the limit. Where the end is out of sight, it goes to the end, as
-    /// [`follow`](Self::follow) does. An application that holds the view still while the mouse
-    /// is down calls it when the button comes up.
+    /// Requests that the next layout follow the end from the current position. If the end is
+    /// visible, the rows stay in place and any blank rows below the end remain. If the end is out
+    /// of sight, this goes to the end like [`follow`](Self::follow).
+    ///
+    /// When the gap exceeds the limit, following would move the end down. The reader stays above
+    /// the end instead. Once new content reduces the gap to within the limit, scrolling down
+    /// starts following.
+    ///
+    /// If your application holds the view still during a mouse press, call this on release.
     pub fn follow_in_place(&mut self) {
         self.resume |= !self.following;
         self.pending = 0;
@@ -556,9 +562,10 @@ impl<K> Feed<K> {
         self.settle = false;
     }
 
-    /// Stops following, with the rows where the last layout put them, as a press that holds
-    /// the view still does. Before the first layout, and after [`follow`](Self::follow) or a new
-    /// geometry, there's no such layout, and the reader follows on.
+    /// Stops following and keeps the rows where the last layout placed them. Use this to hold the
+    /// view still during a mouse press. Before the first layout, after [`follow`](Self::follow),
+    /// or after a geometry change, there's no position to keep and the reader continues
+    /// following.
     pub fn stay(&mut self) {
         if self.place.is_some() {
             self.following = false;
@@ -585,10 +592,10 @@ impl<K> Feed<K> {
         }
     }
 
-    /// Puts the row `offset` of the item on the viewport's row `row`, as
-    /// [`place`](Self::place) does. Where the end would then stand above the viewport's last
-    /// row with rows hidden above the first, it comes down to the last row, as after a
-    /// [`seek`](Self::seek). Another view that starts at the block the reader was on uses it.
+    /// Places item row `offset` on viewport row `row` like [`place`](Self::place). If this leaves
+    /// rows hidden above and blank rows below the end, the end moves down to the last row as
+    /// after a [`seek`](Self::seek). Use this to start another view at the reader's current
+    /// block.
     pub fn place_settled(&mut self, item: ItemId, offset: u32, row: i64) {
         if self.contains(item) {
             self.place(item, offset, row);
@@ -596,10 +603,9 @@ impl<K> Feed<K> {
         }
     }
 
-    /// Puts the row `offset` of the item on the viewport's row `row` at the next layout, in
-    /// place of any scroll asked for. A fold that opens under the pointer uses it with the row
-    /// the pointer is on, so the line clicked stays there. A row below the viewport counts as
-    /// the row just below it.
+    /// Places item row `offset` on viewport row `row` at the next layout instead of applying any
+    /// pending scroll. When opening a fold under the pointer, use the clicked row to keep the
+    /// line in place. A row below the viewport counts as the first row below it.
     pub fn place(&mut self, item: ItemId, offset: u32, row: i64) {
         if !self.contains(item) {
             return;
@@ -613,9 +619,9 @@ impl<K> Feed<K> {
         self.resume = false;
     }
 
-    /// Goes to the share `fraction` of the feed's height, by the heights known so far, as a
-    /// drag of a scrollbar's thumb does. Where hints that were too high put the end above the
-    /// viewport's last row, the end comes down to it, and a share of 1 follows the end.
+    /// Seeks to `fraction` of the scrollable height using the heights known so far. Use this when
+    /// dragging the scrollbar thumb. If high estimates leave the end above the last row, the end
+    /// moves down to that row. A fraction of 1 follows the end.
     pub fn seek(&mut self, fraction: f64, viewport: u32) {
         if fraction >= 1. {
             self.follow();
@@ -636,25 +642,26 @@ impl<K> Feed<K> {
         }
     }
 
-    /// A scroll longer than `rows` lands by the heights known so far instead of measuring every
-    /// item it crosses, and says [`Outcome::Approximate`]. `None`, the default, measures any
-    /// distance.
+    /// Sets the maximum distance for an exact scroll. Longer scrolls use the heights known so far
+    /// instead of measuring every item crossed and report [`Outcome::Approximate`]. The default
+    /// (`None`) measures any distance.
     pub fn set_exact_limit(&mut self, rows: Option<u64>) {
         self.exact_limit = rows;
     }
 
-    /// While the reader follows the end and the end gets shorter, the rows above it stay where
-    /// they are, and up to `rows` blank rows show below the end until content fills them. Past
-    /// that, the end comes back down to the viewport's last row. 0, the default, always keeps
-    /// the end on the last row, so the rows above move down as the end gets shorter.
-    /// `u32::MAX` keeps them still however much shorter the end gets, unless the viewport would
-    /// show no rows at all.
+    /// Sets the maximum number of blank rows below the end while following. When the feed gets
+    /// shorter, the rows above it stay in place until content fills the gap. If the gap exceeds
+    /// `rows`, the end moves back down to the last viewport row.
     ///
-    /// A shorter viewport takes the blank rows first and moves a follower's rows up by the rest.
-    /// A taller one moves them back down by what shorter ones moved them up since the reader
-    /// last chose to follow, by a scroll down to the end or [`follow`](Self::follow), and the
-    /// rest of its height is blank rows, as far as the limit allows. Past it, the rows move
-    /// down with the viewport's bottom.
+    /// The default of 0 keeps the end on the last row, moving content down as the feed gets
+    /// shorter. Use `u32::MAX` to keep the rows in place unless the viewport would otherwise be
+    /// empty.
+    ///
+    /// A shorter viewport uses up blank rows first and moves content up by the remaining
+    /// difference. When the viewport grows, it reverses that upward movement. The count starts
+    /// over when the reader chooses to follow by scrolling down to the end or calling
+    /// [`follow`](Self::follow). Extra height becomes blank rows up to the gap limit. Beyond it,
+    /// the rows move down with the bottom of the viewport.
     pub fn set_gap_limit(&mut self, rows: u32) {
         self.gap_limit = rows;
     }
@@ -709,16 +716,16 @@ impl<K> Feed<K> {
         self.index.locate(item).map(|cur| self.index.rank(cur))
     }
 
-    /// The height of the items after this one, by the heights known so far, such as for a
-    /// count of new lines below the screen.
+    /// Returns the total height after this item using the heights known so far. Use it to count
+    /// new lines below the screen.
     pub fn extent_after(&self, item: ItemId) -> Option<u64> {
         let cur = self.index.locate(item)?;
         let end = self.index.offset_of(cur) + u64::from(self.index.height(cur));
         Some(self.index.total().saturating_sub(end))
     }
 
-    /// The order of two ends of a selection, by item, then mark (or row), then column. `None`
-    /// when either item is gone.
+    /// Compares selection endpoints by item, mark, and column in that order. If either mark is
+    /// missing, compares rows instead of marks. Returns `None` if either item is gone.
     pub fn cmp_points(&self, a: &Point, b: &Point) -> Option<Ordering> {
         let by_item = self.rank(a.item)?.cmp(&self.rank(b.item)?);
         let by_row = match (a.mark, b.mark) {
@@ -728,9 +735,9 @@ impl<K> Feed<K> {
         Some(by_item.then(by_row).then(a.column.cmp(&b.column)))
     }
 
-    /// Measures up to `max` items that aren't measured at the current geometry, nearest the
-    /// reader first, which only makes [`extent`](Self::extent) exact. It returns how many it
-    /// measured, which is less than `max` once every item is exact.
+    /// Measures up to `max` items not yet measured at the current geometry. It starts with the
+    /// items nearest the reader and only refines [`extent`](Self::extent). Returns the number
+    /// measured. A count below `max` means all heights are exact.
     pub fn sweep(&mut self, max: usize, m: &mut impl Measure<K>) -> usize {
         let near = match self.anchor() {
             Anchor::At { item, .. } => self.index.locate(item),
@@ -751,15 +758,15 @@ impl<K> Feed<K> {
         done
     }
 
-    /// Places the items a viewport of `viewport` rows shows, measuring the items it crosses,
-    /// and takes the scroll asked for since the last layout.
+    /// Places items in a viewport of `viewport` rows. Applies the scroll requested since the last
+    /// layout and measures the items crossed.
     pub fn layout(&mut self, viewport: u32, m: &mut impl Measure<K>) -> Placement {
         let mut placement = Placement::default();
         self.layout_into(viewport, m, &mut placement);
         placement
     }
 
-    /// [`layout`](Self::layout) into `out`, whose memory it reuses.
+    /// Runs [`layout`](Self::layout) using the existing storage in `out`.
     pub fn layout_into(&mut self, viewport: u32, m: &mut impl Measure<K>, out: &mut Placement) {
         out.items.clear();
         let mut measured = 0;
@@ -799,8 +806,8 @@ impl<K> Feed<K> {
             Outcome::Kept
         };
 
-        // A reader who follows the end and scrolls up reads from the rows of the last frame,
-        // which move with the viewport's bottom. Scrolling down changes nothing.
+        // A scroll up while following starts from the last frame's rows. They move with the
+        // bottom of the viewport. Scrolling down changes nothing.
         let mut left_follow = false;
         if self.anchor() == Anchor::Follow {
             if delta < 0 {
@@ -936,9 +943,8 @@ impl<K> Feed<K> {
                         self.place = None;
                         self.place_end(last, v, m, &mut measured)
                     }
-                    // They scrolled up from following and no line moved, as in a feed that
-                    // shows from its start, so they follow on. (Their place moved with the
-                    // viewport already.)
+                    // Scrolling up moved no lines because the start was already visible. Keep
+                    // following. The reader's position has already moved with the viewport.
                     _ if left_follow && scrolled == 0 => {
                         self.following = true;
                         let size = Size {
@@ -1034,8 +1040,8 @@ impl<K> Feed<K> {
         i64::from(self.index.height(cur))
     }
 
-    /// The row of the item `cur`, `height` rows high, that `place` names, by its mark when the
-    /// item's rows may have changed, and the mark if it still names that row.
+    /// Finds the row in item `cur` specified by `place`. The item has `height` rows. Uses the
+    /// mark if the rows may have changed and returns it if it still identifies that row.
     fn resolved(
         &self,
         cur: Cur,
@@ -1069,9 +1075,9 @@ impl<K> Feed<K> {
         self.skip_down(first, top, v, m, measured)
     }
 
-    /// What shows while following, the feed's end on the viewport's last row, or higher by the
-    /// blank rows it takes to keep the reader's row from moving down on screen by more than a
-    /// taller viewport gives back, up to the gap limit.
+    /// Positions the end on the last viewport row while following. Leaves blank rows below it up
+    /// to the gap limit to keep the reader's row from moving down farther than a taller viewport
+    /// restores.
     fn place_following(
         &mut self,
         last: Cur,
@@ -1181,9 +1187,9 @@ impl<K> Feed<K> {
         }
     }
 
-    /// Walks up from the item `cur`, whose top is on row `top`, to the item that covers the
-    /// viewport's first row. Returns it, its top's row, and whether the feed's start came
-    /// first, which then sits on row 0.
+    /// Walks up from item `cur` at row `top` to the item covering the first viewport row. Returns
+    /// that item, its top row, and whether the walk reached the start of the feed first. In that
+    /// case the feed starts at row 0.
     fn fill_up(
         &mut self,
         mut cur: Cur,
@@ -1203,8 +1209,8 @@ impl<K> Feed<K> {
         (cur, top, false)
     }
 
-    /// Walks down from the item `cur`, whose top is on row `top`, past the items that end above
-    /// the viewport, and on to where the feed ends if that's in the viewport.
+    /// Walks down from item `cur` at row `top`. Skips items that end above the viewport and
+    /// locates the end of the feed if it's visible.
     fn skip_down(
         &mut self,
         mut cur: Cur,

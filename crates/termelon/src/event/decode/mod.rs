@@ -26,9 +26,9 @@ pub(crate) struct DecoderOptions {
     /// The most bytes of a paste held at once, 64 MiB by default. A longer paste arrives as
     /// several [`Event::Paste`]s of about this size, in order.
     pub(crate) max_paste: usize,
-    /// Every key in Windows records, as the kitty protocol's flag 8 reports them, the modifier
-    /// and lock keys alone and the keypad's middle key included. Off by default, which drops
-    /// those, as crossterm does.
+    /// Whether to report every key in Windows records as kitty flag 8 does. By default the
+    /// decoder follows crossterm and drops standalone modifier keys, standalone lock keys, and
+    /// the middle key on the keypad.
     pub(crate) all_keys: bool,
 }
 
@@ -106,7 +106,7 @@ pub(crate) enum ColorSlot {
     Background,
 }
 
-/// The tokenizer's state, the outstanding queries and what Windows records need remembered.
+/// The tokenizer's state, the outstanding queries, and what Windows records need remembered.
 #[derive(Debug)]
 pub(crate) struct Decoder {
     tokenizer: Tokenizer,
@@ -150,26 +150,25 @@ impl Decoder {
         self.tokenizer.has_pending()
     }
 
-    /// Decodes what [`Decoder::has_pending`] counts as keys typed, since no more input follows, so
-    /// a lone ESC becomes Esc and `ESC [` becomes Alt+[. Afterwards nothing is pending. A sequence
-    /// with more of it (`ESC [ 1 ;`), a string, a paste or part of a UTF-8 character stays for the
-    /// next read, since only a split read leaves those unfinished.
+    /// Decodes input reported by [`Decoder::has_pending`] as keystrokes. A lone ESC becomes Esc
+    /// and `ESC [` becomes Alt+[. Nothing remains pending. Longer sequences like `ESC [ 1 ;`,
+    /// strings, pastes, and partial UTF-8 characters stay buffered for the next read.
     pub(crate) fn flush_pending(&mut self, out: &mut Vec<Decoded>) {
         let context = &mut self.context;
         let mut emit = |token: Token<'_>| context.token(&token, out);
         self.tokenizer.flush(&mut emit);
     }
 
-    /// Whether it holds anything at all: what [`Decoder::has_pending`] counts, a sequence with more
-    /// of it, a string, a paste or part of a character. The reader calls
-    /// [`Decoder::flush_held`] once the input has been silent for a while with something held.
+    /// Checks for any buffered input. This includes what [`Decoder::has_pending`] reports as well
+    /// as longer sequences, strings, pastes, and partial characters. After a period of silence
+    /// the reader calls [`Decoder::flush_held`] if any input remains.
     pub(crate) fn has_held(&self) -> bool {
         self.tokenizer.has_held()
     }
 
-    /// Gives up on what it holds, as the input has been silent too long for it to be finished.
-    /// What [`Decoder::flush_pending`] takes becomes keys, a paste is delivered as it stands, and
-    /// a sequence, a string or part of a character is dropped. Afterwards nothing is held.
+    /// Clears buffered input after a prolonged silence. Decodes keys with
+    /// [`Decoder::flush_pending`] and delivers any paste received so far. Discards unfinished
+    /// sequences, strings, and partial characters.
     pub(crate) fn flush_held(&mut self, out: &mut Vec<Decoded>) {
         let context = &mut self.context;
         let mut emit = |token: Token<'_>| context.token(&token, out);

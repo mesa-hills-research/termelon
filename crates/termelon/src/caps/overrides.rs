@@ -1,11 +1,11 @@
-//! `TERMELON_CAPS`, which sets any field of [`Capabilities`] by hand.
+//! Manual overrides for [`Capabilities`] through `TERMELON_CAPS`.
 
 use super::{
     Capabilities, ColorDepth, GlyphSupport, KeyboardSupport, Multiplexer, Rgb, Support, TerminalId,
 };
 
-/// Sets the fields `text` names, as `field=value` pairs separated by commas. A field or value it
-/// doesn't know is skipped, since a typo in a variable must not stop a program.
+/// Applies comma-separated `field=value` pairs from `text`. Unknown fields and values are ignored
+/// so a typo in a variable can't stop the program.
 pub(crate) fn apply(caps: &mut Capabilities, text: &str) {
     for pair in text.split(',') {
         let Some((field, value)) = pair.split_once('=') else {
@@ -132,7 +132,7 @@ fn parse_rgb(value: &str) -> Option<Rgb> {
     Some(Rgb::new(channel(0)?, channel(2)?, channel(4)?))
 }
 
-/// `name version`, with the version optional.
+/// Parses `name version`. The version is optional.
 fn name_and_version(value: &str) -> TerminalId {
     let (name, version) = match value.split_once(' ') {
         Some((name, version)) => (name, Some(version.trim().to_owned())),

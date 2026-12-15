@@ -1,8 +1,7 @@
-//! Records what a console delivers, for the tests that settle how Windows consoles behave. Each
-//! step writes a query, types key records with `WriteConsoleInputW`, or waits for what the
-//! terminal on a pseudoconsole's other side sends, and keeps every record that comes back, read by
-//! read. The records then go through the library's reader on a console in memory, so the report
-//! says what the library makes of them too.
+//! Records what a Windows console delivers on each read. Each step sends a query, writes key
+//! records with `WriteConsoleInputW`, or waits for input from the terminal connected to a
+//! pseudoconsole. Replay the records through the library's reader on an in-memory console so the
+//! report also shows how the library decodes them.
 
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
@@ -196,8 +195,9 @@ fn collect(input: &impl Input, first: Duration) -> Vec<Vec<InputRecord>> {
     reads
 }
 
-/// A record, compactly: `K+` or `K-` for a key's press or release, then its virtual key, scan
-/// code, UTF-16 unit and control key state in hex, and its repeat count where it isn't 1.
+/// Formats a record. For key presses and releases, `K+` and `K-` precede the virtual key, scan
+/// code, UTF-16 unit, and control key state in hex. Includes the repeat count if it differs from
+/// 1.
 pub(super) fn show(record: &InputRecord) -> String {
     match record {
         InputRecord::Key(key) => {
@@ -272,7 +272,7 @@ fn replay(reads: &[Vec<InputRecord>], mode: InputMode, expects: bool) -> (Vec<Ev
     (events, replies)
 }
 
-/// The system, its console host and the process chain, as PowerShell sees them from this
+/// The system, its console host, and the process chain, as PowerShell sees them from this
 /// console.
 pub(super) fn host() -> String {
     const SCRIPT: &str = r#"

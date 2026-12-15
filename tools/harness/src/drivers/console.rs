@@ -1,7 +1,7 @@
-//! What the conhost and Windows Terminal drivers share. Both run the program through
-//! `harness-console`, the helper in `src/bin`, which starts it in the new console and reports its
-//! own process id, and both talk to a second `harness-console` attached to that console, which
-//! reads the window with `ReadConsoleOutputW` and types with `WriteConsoleInputW`.
+//! Shared support for conhost and Windows Terminal. The `harness-console` helper in `src/bin`
+//! reports its own process ID and starts the program in a new console. A second helper attaches
+//! to that console, reads its window with `ReadConsoleOutputW`, and types with
+//! `WriteConsoleInputW`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -148,8 +148,8 @@ pub fn rows_text(cols: u16, cells: &[(u16, u16)]) -> String {
     text
 }
 
-/// Rebuilds the screen from the helper's answer to `{"read":true}`: the window's text, its
-/// cursor and whether that shows.
+/// Reconstructs the window text, cursor position, and cursor visibility from the helper's
+/// response to `{"read":true}`.
 ///
 /// # Errors
 ///

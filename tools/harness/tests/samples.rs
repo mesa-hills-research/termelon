@@ -1,11 +1,11 @@
-//! Each driver's parser on saved readbacks, so they're tested where the terminals can't run.
+//! Tests driver parsers on saved readbacks even where the terminals can't run.
 //!
-//! The tmux, GNU screen, xterm.js and VTE 0.84 samples were recorded from tmux 3.6, screen 4.9.1,
-//! `@xterm/headless` 6.0.0 and VTE 0.84 running the probe's scenes, and the Alacritty grids are
-//! `alacritty_terminal` 0.26's serialization of its grid for those scenes, which is what
-//! `--ref-test` writes. The samples in `recorded` are what the terminals gave on GitHub's runners,
-//! each beside the bytes the probe wrote there, from the artifacts of a run of
-//! `.github/workflows/terminals.yml`.
+//! Samples come from the probe scenes on tmux 3.6, GNU screen 4.9.1, `@xterm/headless` 6.0.0, and
+//! VTE 0.84. The Alacritty samples use `alacritty_terminal` 0.26 to serialize the grid for each
+//! scene in the format produced by `--ref-test`.
+//!
+//! `recorded` pairs real terminal output on GitHub runners with the bytes the probe wrote there.
+//! Both come from `.github/workflows/terminals.yml` artifacts.
 
 use std::path::{Path, PathBuf};
 
@@ -104,7 +104,7 @@ fn screen_hardcopy_of_the_text_scene() {
     assert!(readback.rows()[4].starts_with("CJK: Wÿ"));
 }
 
-/// The terminals, versions and scenes in `recorded`.
+/// The terminals, versions, and scenes in `recorded`.
 const RECORDED: [(&str, &str, &[&str]); 10] = [
     ("xterm", "390", &["styles", "text"]),
     ("kitty", "0.32.2", &["styles", "text"]),

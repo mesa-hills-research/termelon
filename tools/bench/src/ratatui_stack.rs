@@ -1,7 +1,8 @@
-//! ratatui 0.30 over crossterm 0.29, as Arko uses them. A frame is built into the terminal's current
-//! buffer, then `Terminal::apply_buffer_with_cursor` does what `Terminal::draw` does after its
-//! callback. That is the diff, the cursor, the buffer swap and reset, and the backend's flush, all
-//! through `CrosstermBackend<Vec<u8>>`. A synchronized update wraps it, as in Arko's `draw`.
+//! Arko's stack uses ratatui 0.30 over crossterm 0.29. Build each frame in the current buffer.
+//! `Terminal::apply_buffer_with_cursor` runs the same steps as `Terminal::draw` after its
+//! callback. It computes the diff, sets the cursor, swaps and resets the buffers, and flushes
+//! `CrosstermBackend<Vec<u8>>`. As in Arko's `draw`, a synchronized update wraps these
+//! operations.
 //!
 //! Left out are `Terminal::draw`'s size query before each frame, a system call that a real terminal
 //! pays, and Arko's own `CursorBackend` around the crossterm one.
@@ -175,7 +176,7 @@ impl Stack for RatatuiStack {
     }
 }
 
-/// A cell's colours and modifiers in ratatui's types. ratatui has no overline, hyperlinks or underline
+/// A cell's colours and modifiers in ratatui's types. ratatui has no overline, hyperlinks, or underline
 /// shapes, so those are dropped, and an underline of any shape is a plain one.
 fn convert(style: Style) -> (RatColor, RatColor, RatColor, Modifier) {
     let mut modifier = Modifier::empty();

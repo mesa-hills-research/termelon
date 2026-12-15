@@ -1,8 +1,8 @@
-//! Lists every `unsafe` in the workspace's sources and checks it against the rules in
-//! `docs/why-this-is-safe.md`. Unsafe code lives only in the allowed files, every place that
-//! asserts soundness (a block, an `unsafe impl`, an `unsafe extern` block or an unsafe attribute)
-//! has a `SAFETY` comment directly above it with an id in brackets and a reason, every id has a
-//! `## id` entry in the doc, and every entry has code that names it.
+//! Checks every `unsafe` in the workspace against `docs/why-this-is-safe.md`. Only designated
+//! files can contain unsafe code. Each unsafe block, `unsafe impl`, `unsafe extern` block, or
+//! unsafe attribute needs a `SAFETY` comment immediately above it with a bracketed ID and a
+//! reason. Each ID must have a `## id` entry in the document and every entry must have a matching
+//! reference in code.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -165,8 +165,7 @@ fn safety_id<'a>(lines: &[&'a str], line: usize) -> Option<&'a str> {
         })
 }
 
-/// Every `unsafe` keyword in code, skipping comments, strings, character literals and raw
-/// identifiers.
+/// Finds `unsafe` keywords outside comments, strings, character literals, and raw identifiers.
 fn find_unsafe(source: &str) -> Vec<Unsafe> {
     let tokens = tokens(source);
     tokens
@@ -190,8 +189,8 @@ fn find_unsafe(source: &str) -> Vec<Unsafe> {
         .collect()
 }
 
-/// The identifiers and punctuation of `source`, each with its 1-based line. Literals and comments
-/// are left out, which is all this test needs of Rust's grammar.
+/// Returns identifiers and punctuation with 1-based line numbers. This check can skip literals
+/// and comments.
 fn tokens(source: &str) -> Vec<(usize, String)> {
     let chars: Vec<char> = source.chars().collect();
     let at = |i: usize| chars.get(i).copied().unwrap_or('\0');

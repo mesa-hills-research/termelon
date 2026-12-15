@@ -1,83 +1,95 @@
 # Capabilities
 
-`Terminal::open` works out what the terminal supports before the program draws, and
-`terminal.capabilities()` gives it as a `Capabilities`. The library uses it to choose what it sends,
-and a program reads it to adapt what it shows, such as offering another chord where Shift+Enter
-can't be told from Enter, or ASCII borders where the font has no box drawing.
+`Terminal::open` detects what the terminal supports before the first frame. Termelon uses the
+resulting `Capabilities` to choose what to send. Call `terminal.capabilities()` to adapt your
+interface too. For example, offer another shortcut if the terminal sends Shift+Enter and Enter as
+the same key. Use ASCII borders if the font lacks box-drawing characters.
 
 ## What it holds
 
-Most fields are a `Support` of `Yes`, `No` or `Unknown`.
+Most fields use `Support` and can be `Yes`, `No`, or `Unknown`.
 
-| Field | Says |
+| Field | Meaning |
 |---|---|
-| `probe` | How the startup probe went, `Complete`, `TimedOut`, or `NotRun` when the program gave the capabilities |
-| `terminal` | The terminal's name and version, such as `kitty` and `0.32.2` |
-| `multiplexer` | tmux or GNU screen, with its version, when the program runs inside one |
-| `colors` | `TrueColor`, `Ansi256`, `Ansi16` or `None` |
-| `width_profile` | How the terminal measures emoji sequences, emoji with VS16 and East Asian ambiguous characters |
-| `keyboard` | The kitty keyboard protocol with its flags, xterm's modifyOtherKeys, the Windows console's key records, or the legacy encodings |
-| `alternate_screen` | The alternate screen, which the Linux console lacks |
+| `probe` | `Complete` or `TimedOut` after a probe, or `NotRun` when the program supplied the capabilities |
+| `terminal` | Terminal name and version (for example, `kitty` and `0.32.2`) |
+| `multiplexer` | Name and version of tmux or GNU screen if the program runs inside one |
+| `colors` | `TrueColor`, `Ansi256`, `Ansi16`, or `None` |
+| `width_profile` | How the terminal measures emoji sequences, emoji with VS16, and East Asian ambiguous characters |
+| `keyboard` | The kitty keyboard protocol and its flags, xterm's modifyOtherKeys, Windows console key records, or legacy encodings |
+| `alternate_screen` | Alternate screen support. The Linux console lacks it. |
 | `synchronized_output` | Synchronized updates (mode 2026) |
 | `grapheme_clustering` | Grapheme clustering (mode 2027) |
 | `hyperlinks` | OSC 8 hyperlinks |
-| `underline_styles`, `underline_color` | Curly, dotted and other underlines (`SGR 4:n`), and their colour (`SGR 58`) |
+| `underline_styles`, `underline_color` | Curly, dotted, and other underlines (`SGR 4:n`), and their colour (`SGR 58`) |
 | `focus_events`, `bracketed_paste`, `mouse` | Focus reports (1004), bracketed paste (2004), SGR mouse reports (1006) |
 | `clipboard_write` | Copying with OSC 52 |
 | `cursor_shape` | Cursor shapes (`CSI n SP q`) |
-| `bce` | Background colour erase, which lets the encoder erase a run of spaces in a colour instead of writing them |
-| `scroll_regions` | Scrolling a region of rows, which lets the encoder move the rows a widget says moved instead of writing them again. `Yes` only for terminals the terminal matrix checked |
-| `title`, `title_stack` | Setting the window title, and saving it on xterm's title stack |
-| `background` | The background colour, for choosing a dark or a light theme, and what `Terminal::set_background` puts back |
-| `glyphs` | `Full`, or `Limited` where the font may lack box drawing and braille |
+| `bce` | Background colour erase. The encoder can erase a run of spaces in the current background colour instead of writing them. |
+| `scroll_regions` | Support for scrolling a region of rows. The encoder can move the rows a widget reports as scrolled instead of rewriting them. Only terminals checked in the terminal matrix get `Yes` by default. |
+| `title`, `title_stack` | Setting the window title and saving it on xterm's title stack |
+| `background` | The background colour that `Terminal::set_background` restores. Use it to choose a light or dark theme. |
+| `glyphs` | `Full` or `Limited`. With `Limited`, the font may lack box drawing and braille. |
 
 ## How it's found
 
-Three sources fill it in, in this order, and a terminal's reply always beats a variable, since only
-the program that answers can say what it is. What no source says stays `Unknown`.
+Termelon uses three sources in order of precedence. A reply from the terminal takes priority over
+an environment variable because only the program answering the probe can reliably identify itself.
+A `Support` field stays `Unknown` if none of the sources provides an answer.
 
 ### The startup probe
 
-At open, one batch of queries asks for the kitty keyboard flags (`CSI ? u`), the support of modes
-2026, 2027, 1004, 2004 and 1006 (DECRQM), the terminal's name and version (XTVERSION and DA2), the
-background colour (OSC 11) and true colour (XTGETTCAP), and ends with DA1. Terminals answer in order
-and every one answers DA1, so a query whose answer hasn't come when DA1's does is unsupported, and
-the probe takes one round trip. A terminal that doesn't answer is waited for 500 ms, or 1.5 s over
-ssh, which `Options::probe_timeout` changes. The Linux console gets DA1 alone, since it prints what
-follows an `ESC ]` it doesn't know. Replies that come late are dropped, never taken as keys.
+At startup Termelon sends a single batch of queries:
+
+- kitty keyboard flags (`CSI ? u`)
+- support for modes 2026, 2027, 1004, 2004, and 1006 (DECRQM)
+- terminal name and version (XTVERSION and DA2)
+- background colour (OSC 11)
+- true colour (XTGETTCAP)
+- primary device attributes (DA1)
+
+Terminals answer in order and all answer DA1. When the DA1 reply arrives, Termelon treats any
+earlier query still unanswered as unsupported. The probe takes one round trip. The Linux console
+gets only DA1 because it prints the text after an unrecognized `ESC ]`.
+
+If the terminal doesn't answer, Termelon waits 500 ms by default or 1.5 s over SSH. Set
+`Options::probe_timeout` to change the timeout. Termelon discards late replies rather than
+treating them as keystrokes.
 
 ### The environment
 
-`TERM`, `COLORTERM` (`truecolor` or `24bit`), `NO_COLOR`, `TMUX` and `STY`, and the variables
-terminals set for themselves (`KITTY_WINDOW_ID`, `ALACRITTY_WINDOW_ID`, `WEZTERM_EXECUTABLE`,
-`WT_SESSION`, `KONSOLE_VERSION`, `VTE_VERSION`, `XTERM_VERSION`), then `TERM_PROGRAM` and its
-version. On Windows the console promises true colour, since every console the library runs on has
-virtual terminal processing. `COLORTERM` and `TERM` only ever raise the colour depth, and `NO_COLOR`
-takes colour away whatever else says.
+Termelon checks `TERM`, `COLORTERM` (`truecolor` or `24bit`), `NO_COLOR`, `TMUX`, and `STY`. It
+also checks terminal-specific variables (`KITTY_WINDOW_ID`, `ALACRITTY_WINDOW_ID`,
+`WEZTERM_EXECUTABLE`, `WT_SESSION`, `KONSOLE_VERSION`, `VTE_VERSION`, `XTERM_VERSION`) before
+falling back to `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`.
+
+On Windows, Termelon assumes true colour because all supported consoles have virtual terminal
+processing. `COLORTERM` and `TERM` can only increase the detected colour depth. A nonempty
+`NO_COLOR` disables colour regardless of the detected depth.
 
 ### The table of known terminals
 
-For what a terminal can't be asked, a row for its name and version says what it supports. The table
-has xterm, VTE (GNOME Terminal and the others built on it), Konsole, kitty, Alacritty, WezTerm,
-foot, Windows Terminal, Terminal.app, iTerm2, tmux, GNU screen and the Linux console. Inside a
-multiplexer the multiplexer's row applies, since it's what parses the program's output.
+For features the probe can't query, Termelon looks up the terminal by name and version. The table
+covers xterm, VTE (including GNOME Terminal), Konsole, kitty, Alacritty, WezTerm, foot, Windows
+Terminal, Terminal.app, iTerm2, tmux, GNU screen, and the Linux console. Inside a multiplexer,
+Termelon uses the multiplexer's entry because the multiplexer parses the program's output.
 
 ### Widths
 
-Where grapheme clustering is supported, the library turns mode 2027 on, and the width profile then
-joins emoji sequences.
+If the terminal supports grapheme clustering, Termelon enables mode 2027. The width profile then
+treats an emoji sequence as one cluster.
 
-`Options::width_probes` adds a second round trip that measures the width profile itself. It writes
-an emoji ZWJ sequence, a heart with VS16 and an ambiguous character, each followed by a cursor
-report, inside a synchronized update that clears them again.
+Set `Options::width_probes` to measure the width profile in a second round trip. Termelon writes
+an emoji ZWJ sequence, a heart with VS16, and an ambiguous character. It requests a cursor report
+after each and clears them all in the same synchronized update.
 
 ## Setting them by hand
 
-`Options::capabilities` skips the probe and uses what the program gives, for tests and for setups
-the probe gets wrong.
+To skip the probe and supply your own capabilities, use `Options::capabilities`. This is useful
+for tests and for terminals the probe misidentifies.
 
-`TERMELON_CAPS` sets fields over whatever was found, as `field=value` pairs separated by commas. A
-field or value it doesn't know is skipped.
+To override detected fields, set `TERMELON_CAPS` to a comma-separated list of `field=value` pairs.
+Termelon ignores unknown fields and values.
 
 ```sh
 TERMELON_CAPS="colors=256,hyperlinks=no,keyboard=kitty:1,terminal=kitty 0.32.2" my-program
@@ -85,37 +97,38 @@ TERMELON_CAPS="colors=256,hyperlinks=no,keyboard=kitty:1,terminal=kitty 0.32.2" 
 
 | Field | Values |
 |---|---|
-| Each `Support` field, such as `hyperlinks` or `synchronized_output` | `yes`, `no`, `unknown` |
-| `colors` | `truecolor`, `256`, `16`, `none` |
-| `keyboard` | `legacy`, `modify-other-keys`, `kitty`, `kitty:<flags>` |
-| `terminal` | a name, then a space and a version if known |
-| `multiplexer` | `tmux` or `screen`, then a version if known, or `none` |
-| `joins_emoji`, `vs16_widens`, `ambiguous_wide` | `yes`, `no` |
+| Any `Support` field (for example, `hyperlinks` or `synchronized_output`) | `yes`, `no`, or `unknown` |
+| `colors` | `truecolor`, `256`, `16`, or `none` |
+| `keyboard` | `legacy`, `modify-other-keys`, `kitty`, or `kitty:<flags>` |
+| `terminal` | A name optionally followed by a space and a version |
+| `multiplexer` | `tmux` or `screen` with an optional version, or `none` |
+| `joins_emoji`, `vs16_widens`, and `ambiguous_wide` | `yes`, `no` |
 | `background` | `#rrggbb`, `none` |
 | `glyphs` | `full`, `limited` |
 
 ## Fallbacks
 
-Two rules decide what's sent where support is unknown. Private modes (`CSI ? n h`) are sent, since
-every terminal ignores a mode it doesn't know. Strings (OSC and DCS) are sent only where support is
-known, since a terminal that doesn't parse them may print them.
+When support is unknown, Termelon sends private modes (`CSI ? n h`) because terminals ignore
+unrecognized modes. It sends OSC and DCS strings only when support is known. A terminal that can't
+parse these strings might print them.
 
 | Missing | What happens |
 |---|---|
-| True colour | RGB becomes the nearest of xterm's 256 colours, then the nearest of the 16 named ones, by a perceptual distance |
-| Colour (`NO_COLOR`) | No colour goes out. Bold, reverse and the other attributes still do |
+| True colour | Termelon matches RGB by perceptual distance. On a 256-colour terminal it searches entries 16 to 255 of xterm's palette. On a 16-colour terminal it chooses a named colour. |
+| Colour (`NO_COLOR`) | Termelon omits colour but still sends bold, reverse, and other attributes. |
 | Underline styles | A single underline |
 | Underline colour | The text's colour |
 | Hyperlinks | The text without the link. The program can show the address itself |
 | The window title, the title stack, OSC 52 | Nothing is sent |
-| The kitty keyboard protocol | xterm's modifyOtherKeys where the terminal is known to take it, the legacy encodings elsewhere, where Shift+Enter arrives as Enter |
-| Synchronized output | Each frame is still one write |
-| The alternate screen | The screen is cleared at open and at close, so nothing is left behind |
-| Focus reports, bracketed paste, mouse reports | They aren't turned on. A paste then arrives as keys |
-| Cursor shapes | The terminal's own cursor. No shape is sent until a frame asks for one |
-| Box drawing and braille | `glyphs` is `Limited`, and the program chooses `BorderSet::ASCII` and a spinner the font has |
+| The kitty keyboard protocol | Termelon uses xterm's modifyOtherKeys on terminals known to support it. Otherwise it uses legacy encodings that send Shift+Enter as Enter. |
+| Synchronized output | Each frame still takes one write. |
+| The alternate screen | Termelon clears the screen on open and close so nothing remains. |
+| Focus reports, bracketed paste, mouse reports | Termelon leaves unsupported modes off. Without bracketed paste, pasted text arrives as keystrokes. |
+| Cursor shapes | The terminal uses its own cursor. Termelon sends no shape until a frame requests one. |
+| Box drawing and braille | When `glyphs` is `Limited`, choose `BorderSet::ASCII` and a spinner the font supports. |
 
 ## In tests
 
-`testing::TestTerminal` probes the emulator's terminal the same way, so a test drawing for kitty
-gets kitty's capabilities. `with_caps` gives others. [testing.md](testing.md) has the details.
+`testing::TestTerminal` probes the emulator just as it would a real terminal. A test using the
+kitty profile gets kitty's capabilities. Use `with_caps` to supply different capabilities. See
+[Testing](testing.md).

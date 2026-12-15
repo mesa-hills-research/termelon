@@ -1,20 +1,20 @@
-//! The cell [`Buffer`] a frame draws into.
+//! The [`Buffer`] a frame draws into.
 //!
-//! A buffer is a grid of 16-byte cells over a [`Rect`]. A cell holds one character's UTF-8 inline,
-//! or a tag and an index into the buffer's cluster table for a longer grapheme cluster. Rare data
-//! (an underline colour, a hyperlink) lives in the buffer's extras table, so the common cell stays
-//! small, and comparing two rows is a comparison of plain bytes.
+//! A buffer is a grid of 16-byte cells over a [`Rect`]. Each cell stores a character's UTF-8
+//! bytes inline. For longer grapheme clusters it stores a tag and an index into the buffer's
+//! cluster table. A separate table holds extras like underline colours and hyperlinks. This keeps
+//! common cells small and lets the diff compare plain rows byte for byte.
 //!
 //! A wide character takes its first cell and continuation cells after it. The buffer keeps one
 //! invariant on every write. A wide character always has all of its continuation cells, and a
 //! continuation cell always follows its character. Writing over part of a wide character turns the
 //! rest of it into spaces.
 //!
-//! Text goes in with [`set_string`](Buffer::set_string), [`set_span`](Buffer::set_span) and
-//! [`set_line`](Buffer::set_line), which keep ratatui's rules. They clip at a width and never wrap,
-//! they split text into grapheme clusters measured by the buffer's [`WidthProfile`], they skip
-//! clusters that hold a control character or have no width, and they stop at the first cluster
-//! that doesn't fit.
+//! Use [`set_string`](Buffer::set_string), [`set_span`](Buffer::set_span), and
+//! [`set_line`](Buffer::set_line) to write text. Like ratatui, these methods clip instead of
+//! wrapping. They measure each grapheme cluster with the buffer's [`WidthProfile`] and stop at
+//! the first one that doesn't fit. They skip clusters that contain a control character or have
+//! zero width.
 //!
 //! ```
 //! use termelon::buffer::Buffer;
@@ -53,8 +53,9 @@ const MAX_CLUSTERS: usize = 1 << 24;
 
 /// One cell as the buffer stores it.
 ///
-/// `symbol` holds a cluster of up to 4 bytes of UTF-8 inline, padded with zeros (a cluster never
-/// holds NUL, which is a control character), or a tag. Neither tag is a valid UTF-8 lead byte.
+/// `symbol` holds up to 4 bytes of UTF-8 for one cluster or a tag. Zero padding is unambiguous
+/// because clusters can't contain the control character NUL. Neither tag is a valid UTF-8 lead
+/// byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub(crate) struct Cell {
@@ -80,8 +81,8 @@ impl Cell {
     const CONTINUATION_SYMBOL: [u8; 4] = [CONTINUATION_TAG, 0, 0, 0];
     const SPACE_SYMBOL: [u8; 4] = [b' ', 0, 0, 0];
 
-    /// The cell as two numbers, the symbol and the text colour, then the background, the
-    /// attributes and the extras.
+    /// Packs the cell into two words. The first holds the symbol and text colour. The second
+    /// holds the background, attributes, and extras.
     pub(crate) const fn words(&self) -> (u64, u64) {
         let [a, b, c, d] = self.symbol;
         let low = u32::from_le_bytes([a, b, c, d]) as u64 | (self.fg.0 as u64) << 32;
@@ -144,8 +145,8 @@ impl Cell {
         self.attrs.uncertain()
     }
 
-    /// Applies `style` as ratatui's `Cell::set_style` does, except the underline colour, which
-    /// lives in the extras and is the caller's to set.
+    /// Applies `style` as ratatui's `Cell::set_style` does except for the underline colour. The
+    /// caller sets that in the extras table.
     fn patch(&mut self, style: Style) {
         if let Some(fg) = style.fg {
             self.fg = PackedColor::pack(fg);
@@ -307,7 +308,7 @@ impl Attrs {
     }
 }
 
-/// FNV-1a, for the tables' indexes, which hash short strings and small structs.
+/// FNV-1a hash for the short strings and small structs in the table indexes.
 #[derive(Debug, Clone, Copy)]
 struct Fnv(u64);
 
@@ -393,7 +394,7 @@ impl Interner {
     }
 }
 
-/// What a cell holds besides its symbol, colours and attributes.
+/// Cell data other than the symbol, colours, and attributes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Extra {
     underline_color: PackedColor,
@@ -408,7 +409,7 @@ impl Extra {
     };
 }
 
-/// The extras of a buffer's cells, each stored once, by an index from 1.
+/// A table of unique cell extras. Indices start at 1.
 #[derive(Debug, Clone, Default)]
 struct ExtrasTable {
     entries: Vec<Extra>,
@@ -458,7 +459,7 @@ impl ExtrasTable {
     }
 }
 
-/// A grid of cells over an area, which a frame draws into and the diff compares.
+/// A grid of cells. A frame draws into one grid and the diff compares two.
 ///
 /// Positions are absolute, so a buffer over `Rect::new(10, 5, 20, 3)` holds the cells from
 /// `(10, 5)` to `(29, 7)`. Writes outside the area are dropped, and reads outside it give `None`.
@@ -468,8 +469,8 @@ pub struct Buffer {
     cells: Vec<Cell>,
     clusters: Interner,
     extras: ExtrasTable,
-    /// Rows that hold a cluster or an extra, whose cells the diff compares by their resolved
-    /// values.
+    /// Rows that contain a cluster or an extra. The diff compares the resolved values of cells in
+    /// these rows.
     rich_rows: Vec<bool>,
     width_profile: WidthProfile,
     /// The regions writes may change, as rows `top..bottom` and columns `left..right` counted
@@ -684,9 +685,9 @@ impl Buffer {
         self.set_stringn(x, y, &span.content, usize::from(max_width), span.style)
     }
 
-    /// Writes `line` from `(x, y)` into at most `max_width` cells, each span in the line's style
-    /// patched with its own, and returns the position after the last cluster written. The line's
-    /// alignment is for widgets and is ignored here.
+    /// Writes `line` from `(x, y)` into at most `max_width` cells. Each span's style overrides
+    /// the corresponding parts of the line's style. Returns the position after the last cluster
+    /// written. Only widgets use the line's alignment.
     pub fn set_line(&mut self, x: u16, y: u16, line: &Line<'_>, max_width: u16) -> (u16, u16) {
         let mut remaining = max_width;
         let mut x = x;
@@ -748,13 +749,14 @@ impl Buffer {
         }
     }
 
-    /// Says that the rows of `area` show what they showed in the last frame moved up by `rows`
-    /// rows, or down when `rows` is negative, as a list does when it scrolls. Where the terminal
-    /// can scroll a region of rows ([`Capabilities::scroll_regions`]), the encoder may scroll them
-    /// there and write only the rows that came in. Terminals scroll whole rows, so the cells of
-    /// those rows outside `area` are written again where they differ. A wrong note costs bytes,
-    /// never a wrong screen. [`reset`](Self::reset) forgets it, and a frame drawn under a clip
-    /// ignores it.
+    /// Records a scroll since the last frame. Positive `rows` moves the contents of `area` up and
+    /// negative `rows` moves them down.
+    ///
+    /// If the terminal supports [`Capabilities::scroll_regions`], the encoder may scroll the
+    /// region and write only the new rows. Terminals scroll whole rows, so the encoder also
+    /// corrects any cells outside `area` that no longer match. An inaccurate hint may cost extra
+    /// bytes but won't change the result. [`reset`](Self::reset) clears the hint. Clipped frames
+    /// ignore it.
     ///
     /// [`FeedView`](crate::widgets::FeedView) notes its scrolls itself.
     ///
@@ -824,7 +826,7 @@ impl Buffer {
         self.extras.link(self.extras.get(cell.extras))
     }
 
-    /// Whether `a`, a cell of this buffer, shows what `b`, a cell of `other`, shows.
+    /// Compares what cell `a` in this buffer and cell `b` in `other` display.
     pub(crate) fn same_cell(&self, a: &Cell, other: &Self, b: &Cell) -> bool {
         if a == b && a.symbol[0] != CLUSTER_TAG && a.extras == 0 {
             return true;
@@ -1083,12 +1085,13 @@ impl Buffer {
 
 /// The clip that partial frames draw under.
 impl Buffer {
-    /// Drops every write from now on to a cell outside `regions`, whatever the call, until
-    /// [`clear_clip`](Self::clear_clip). Text goes on past the cells it couldn't write, so a
-    /// string over two regions lands in both. A wide character that starts inside is written
-    /// whole, and one that starts outside is turned into spaces when a write inside covers part
-    /// of it, so the cells a write changes outside are the parts of wide characters that cross a
-    /// region's edge, which the diff of a partial frame takes in.
+    /// Ignores writes outside `regions` until [`clear_clip`](Self::clear_clip). Text still
+    /// advances past skipped cells, so a string that spans two regions appears in both.
+    ///
+    /// Only wide characters that cross a region boundary can change cells outside the clip. A
+    /// character that starts inside is written in full. If it starts outside and a write inside
+    /// overwrites part of it, the remaining cells become spaces. The partial frame diff includes
+    /// these cells.
     pub(crate) fn set_clip(&mut self, regions: &[Rect]) {
         self.clip.clear();
         let area = self.area;
@@ -1122,11 +1125,10 @@ impl Buffer {
         self.spill.get(y).copied().flatten()
     }
 
-    /// Makes the rows `regions` cover hold what they hold in `other`, for the record a partial
-    /// frame keeps of the cells it may change, at a cost of those rows rather than the screen.
-    /// The tables come along whole, so the copied cells resolve, and the other rows hold what
-    /// they held, which may no longer resolve until a reset. A buffer over another area becomes a
-    /// copy of `other`.
+    /// Copies the rows covered by `regions` from `other`. A partial frame needs a copy of only
+    /// the rows it may change. The cluster and extras tables are copied in full so references in
+    /// the copied rows resolve. Other rows stay untouched, but their references may be invalid
+    /// until the next reset. If the areas differ, copies the whole buffer instead.
     pub(crate) fn copy_rows_from(&mut self, other: &Buffer, regions: &[Rect]) {
         if self.area != other.area {
             self.clone_from(other);
@@ -1151,7 +1153,7 @@ impl Buffer {
 mod copy_rows_tests {
     use super::*;
 
-    /// The rows copied read as they do in the buffer they came from, clusters and links included.
+    /// Copied cells still resolve to the original clusters and links.
     #[test]
     fn copied_rows_read_as_in_their_source() {
         let area = Rect::new(0, 0, 6, 3);
@@ -1219,20 +1221,20 @@ impl Buffer {
         self.rich_rows.get(y).copied().unwrap_or(false)
     }
 
-    /// Which link `cell`, a cell of this buffer, belongs to, as a number that's the same for
-    /// cells of this buffer with the same link, and 0 for none.
+    /// Returns the link index for a cell in this buffer, or 0 for no link. Cells with the same
+    /// link share an index within the buffer.
     pub(crate) fn link_index(&self, cell: &Cell) -> u32 {
         self.extras.get(cell.extras).link
     }
 
-    /// Whether `cell`, a cell of this buffer, shows as a blank cell does, as a space on the default
-    /// background with no modifier that shows on a space and no link.
+    /// Checks whether `cell` in this buffer is a space on the default background with no link or
+    /// modifier visible on a space.
     pub(crate) fn looks_blank(&self, cell: &Cell) -> bool {
         self.bare_background(cell) == Some(Color::Reset)
     }
 
-    /// The background of `cell`, a cell of this buffer, when it's a space with no modifier that
-    /// shows on a space and no link, which shows its background and nothing else.
+    /// Returns the background colour if `cell` in this buffer is a space with no link or modifier
+    /// visible on a space.
     pub(crate) fn bare_background(&self, cell: &Cell) -> Option<Color> {
         let bare = cell.symbol == Cell::SPACE_SYMBOL
             && !cell.modifier().intersects(Self::VISIBLE_ON_BLANK)
@@ -1240,7 +1242,7 @@ impl Buffer {
         bare.then(|| cell.bg.unpack())
     }
 
-    /// Whether two cells of this buffer have the same colours, attributes and extras.
+    /// Checks whether two cells in this buffer have the same colours, attributes, and extras.
     pub(crate) fn same_style(a: &Cell, b: &Cell) -> bool {
         let mut attrs = (a.attrs, b.attrs);
         attrs.0.set_uncertain(false);
@@ -1291,7 +1293,7 @@ impl PartialEq for Buffer {
 impl Eq for Buffer {}
 
 impl fmt::Debug for Buffer {
-    /// Shows the area, the width profile and each row's text, without styles.
+    /// Shows the area, the width profile, and the unstyled text of each row.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Buffer")
             .field("area", &self.area)
@@ -2070,8 +2072,8 @@ mod tests {
             ]
         }
 
-        /// The cells of row `y` the clip reaches, its own and those of the wide characters, in
-        /// either buffer, that cross into them, and so on.
+        /// Finds the cells that a clipped write can affect in row `y`. Start with the clip and
+        /// repeatedly include any wide characters that overlap these cells in either buffer.
         fn reach(
             before: &Buffer,
             after: &Buffer,

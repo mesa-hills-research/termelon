@@ -165,8 +165,9 @@ impl EventQueue {
         }
     }
 
-    /// The next event, or `None` once the queue closed and is empty, keeping the task's waker
-    /// while there is none. Fails once the queue is empty, when reading the terminal failed.
+    /// Polls for the next event and saves the task's waker if the queue is still open but empty.
+    /// Once the queue closes and drains, returns the terminal read error or `None` on normal
+    /// closure.
     pub(crate) fn poll_next(&self, cx: &Context<'_>) -> Poll<Result<Option<Event>, io::ErrorKind>> {
         let mut queue = lock(&self.state);
         if let Some(event) = queue.events.pop_front() {
@@ -235,9 +236,9 @@ impl ReplySlot {
         }
     }
 
-    /// Waits until no reply has come for `quiet`, or `limit` has passed. A pseudoconsole answers
-    /// some queries itself, DA1 among them, and passes the rest on to its terminal, whose answers
-    /// then come after DA1's.
+    /// Waits for a `quiet` interval without replies or until `limit` expires. A pseudoconsole
+    /// answers some queries itself, including DA1. It forwards others to the terminal, so more
+    /// replies can arrive after DA1.
     #[cfg(any(windows, test))]
     pub(crate) fn settle(&self, quiet: Duration, limit: Duration) {
         let until = Instant::now() + limit;

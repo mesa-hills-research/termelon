@@ -49,9 +49,9 @@ impl Foot {
     }
 }
 
-/// The configuration: `pipe-visible` on Ctrl+Shift+F12, saving the screen in `screen_file`. Each
-/// press writes to a file of its own beside it, named for the shell's process id, and renames that
-/// into place, so the driver finds a whole screen or none, even while a second press writes.
+/// Binds `pipe-visible` to Ctrl+Shift+F12. Each press saves the screen to a separate file named
+/// after the shell's process ID. The shell renames it to `screen_file` after writing, so even
+/// overlapping saves produce only complete screens.
 pub fn config(screen_file: &Path) -> String {
     let path = screen_file.display();
     format!(

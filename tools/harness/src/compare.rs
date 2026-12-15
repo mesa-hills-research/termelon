@@ -17,7 +17,7 @@ pub struct Mismatch {
     pub x: u16,
     /// The row.
     pub y: u16,
-    /// What differs: `size`, `text`, `fg`, `bg`, `ul`, an attribute's name, or `cursor`.
+    /// The field that differs (`size`, `text`, `fg`, `bg`, `ul`, an attribute name, or `cursor`).
     pub what: &'static str,
     /// What `termelon-vt` computed.
     pub expected: String,
@@ -64,7 +64,7 @@ pub fn compare(expected: &Emulator, readback: &Readback) -> Vec<Mismatch> {
             let (Some(e), Some(g)) = (expected.cell(x, y), got.cell(x, y)) else {
                 continue;
             };
-            // A space shows its foreground only through an underline, a line or reverse video.
+            // A space shows its foreground only through an underline, a line, or reverse video.
             let shows_fg = e.text() != " "
                 || e.style().reverse
                 || e.style().strike

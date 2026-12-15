@@ -47,13 +47,13 @@ pub(crate) struct Answers {
     pub(crate) complete: bool,
     /// The terminal, from XTVERSION or DA2.
     pub(crate) terminal: Option<TerminalId>,
-    /// The multiplexer, which answers in the terminal's place.
+    /// The multiplexer that answers on the terminal's behalf.
     pub(crate) multiplexer: Option<Multiplexer>,
     /// The modes DECRQM reported on.
     pub(crate) modes: Vec<(u16, Support)>,
     /// The kitty keyboard protocol, from `CSI ? u`.
     pub(crate) keyboard: Option<KeyboardSupport>,
-    /// Whether XTGETTCAP knows `Tc`, where it answered.
+    /// Whether XTGETTCAP recognized `Tc` if it replied.
     pub(crate) truecolor: Option<bool>,
     /// The background colour, from OSC 11.
     pub(crate) background: Option<Rgb>,
@@ -83,7 +83,7 @@ pub(crate) fn answers(replies: &[Reply]) -> Answers {
                 private: true,
                 value,
             } if MODES.contains(mode) => {
-                // (A mode reported reset can be set, which is how Alacritty answers for 2026.)
+                // A reset mode can be set. Alacritty reports mode 2026 this way.
                 let support = match value {
                     ModeValue::Set | ModeValue::Reset | ModeValue::PermanentlySet => Support::Yes,
                     ModeValue::NotRecognized | ModeValue::PermanentlyReset => Support::No,
@@ -138,7 +138,7 @@ pub(crate) fn answers(replies: &[Reply]) -> Answers {
     answers
 }
 
-/// The name and version in a terminal's XTVERSION answer, which writes them as `kitty(0.32.2)` or
+/// Parses the terminal name and version from an XTVERSION reply such as `kitty(0.32.2)` or
 /// `tmux 3.4`.
 pub(crate) fn terminal_id(text: &str) -> TerminalId {
     let text = text.trim();
@@ -175,14 +175,15 @@ fn dotted(version: u32) -> String {
     )
 }
 
-/// What the width probes write, each measured by the cursor's advance: an emoji ZWJ sequence, a
-/// text symbol made wide by VS16, and an East Asian ambiguous character.
+/// Samples for measuring cursor advance. They cover an emoji ZWJ sequence, a text symbol widened
+/// by VS16, and an East Asian ambiguous character.
 pub(crate) const WIDTH_SAMPLES: [&str; 3] =
     ["\u{1f469}\u{200d}\u{1f4bb}", "\u{2764}\u{fe0f}", "\u{a7}"];
 
-/// The width probes, inside a synchronized update. Each sample goes at the start of the second
-/// row, followed by a cursor report, and the screen is cleared after, so nothing shows. DA1 ends
-/// them. (A report from the first row, `CSI 1 ; n R`, would read as F3 if it came late.)
+/// Builds a synchronized update that writes each sample at the start of the second row and
+/// requests a cursor report after each. It clears the screen before ending the update so the
+/// samples stay invisible. DA1 ends the probe. A late report from the first row (`CSI 1 ; n R`)
+/// would decode as F3.
 pub(crate) fn width_queries() -> Vec<u8> {
     let mut out = b"\x1b[?2026h".to_vec();
     for sample in WIDTH_SAMPLES {
@@ -275,8 +276,8 @@ mod tests {
         assert_eq!(answers.background, Some(Rgb::new(0, 0, 0)));
     }
 
-    /// Konsole answers no DECRQM and no XTVERSION, tmux 3.4 answers XTVERSION for itself, and the
-    /// Linux console gets DA1 alone, which it answers.
+    /// Konsole answers neither DECRQM nor XTVERSION. tmux 3.4 answers XTVERSION itself. The Linux
+    /// console receives and answers only DA1.
     #[test]
     fn what_each_terminal_leaves_unanswered() {
         let konsole = answers(&replies(Profile::konsole(), &queries(false)));
@@ -317,7 +318,7 @@ mod tests {
         );
     }
 
-    /// DA2 names tmux, screen, xterm and VTE where XTVERSION doesn't come.
+    /// DA2 names tmux, screen, xterm, and VTE where XTVERSION doesn't come.
     #[test]
     fn da2_names_what_xtversion_doesnt() {
         let screen = answers(&[Reply::Da2 {

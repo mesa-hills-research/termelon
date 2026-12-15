@@ -97,7 +97,7 @@ impl Frames {
         true
     }
 
-    /// Runs `render` with a frame over the back buffer, blanked, and gives the cursor it asked for.
+    /// Runs `render` on a blank back buffer and returns the requested cursor.
     pub(crate) fn render<F: FnOnce(&mut Frame<'_>)>(&mut self, render: F) -> Option<Cursor> {
         self.back.reset();
         let mut frame = Frame::new(&mut self.back, None);
@@ -105,8 +105,8 @@ impl Frames {
         frame.into_cursor()
     }
 
-    /// Appends to `packet` what takes the terminal from the front buffer to the frame just
-    /// rendered, with the cursor where `cursor` says, and everything when `full`.
+    /// Appends the changes from the front buffer to the new frame to `packet`. Includes the
+    /// requested cursor state. If `full` is set, redraws the whole frame.
     pub(crate) fn encode(
         &mut self,
         full: bool,
@@ -133,9 +133,9 @@ impl Frames {
         CompletedFrame::new(&self.front, cursor, stats)
     }
 
-    /// Runs `render` with a frame over the front buffer that drops every write outside `regions`
-    /// and starts with the last frame's cursor, and gives the cursor it left. The back buffer keeps
-    /// the regions' rows as they were, which the next full frame resets.
+    /// Runs `render` on the front buffer with writes clipped to `regions`. The cursor starts in
+    /// the state from the last frame. Returns its final state. The back buffer saves the affected
+    /// rows until the next full frame resets it.
     pub(crate) fn render_regions<F: FnOnce(&mut Frame<'_>)>(
         &mut self,
         regions: &[Rect],
@@ -150,8 +150,8 @@ impl Frames {
         cursor
     }
 
-    /// Appends to `packet` what changed inside `regions` in the partial frame just rendered, with
-    /// the cursor where `cursor` says.
+    /// Appends the partial frame's changes in `regions` and the requested cursor state to
+    /// `packet`.
     pub(crate) fn encode_regions(
         &mut self,
         regions: &[Rect],

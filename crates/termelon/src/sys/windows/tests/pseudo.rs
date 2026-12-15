@@ -1,8 +1,9 @@
-//! The recorder on a pseudoconsole (`ConPTY`), with `termelon-vt` playing the terminal on its other
-//! side. The test runs this binary again on a new pseudoconsole as the program, which records what
-//! comes and writes its report to a file, while the terminal answers its queries and sends bytes at
-//! each step that waits for them. A `conpty.dll` and `OpenConsole.exe` beside the binary make it
-//! the pseudoconsole Windows Terminal ships rather than the system's.
+//! Runs this binary again on a new pseudoconsole (`ConPTY`) with `termelon-vt` as the terminal.
+//! The child records incoming events and writes a report to a file. The terminal answers queries
+//! and sends bytes at each step that expects input.
+//!
+//! Place `conpty.dll` and `OpenConsole.exe` beside the binary to use the pseudoconsole bundled
+//! with Windows Terminal instead of the system version.
 
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -59,7 +60,7 @@ fn steps() -> Vec<Step> {
     steps
 }
 
-/// What a pseudoconsole gives its program for queries, typed records and what its terminal
+/// What a pseudoconsole gives its program for queries, typed records, and what its terminal
 /// sends, in each input mode, and what it passes on to the terminal. It prints the report,
 /// which says which pseudoconsole it was.
 #[test]

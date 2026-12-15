@@ -8,19 +8,19 @@ license.workspace = true
 publish = false
 
 [dependencies]
-# Widths of the cells in the frame model, the same crate and rules ratatui measures with.
+# Measure cells in the frame model with the same crate and rules as ratatui.
 unicode-width.workspace = true
-# Splits text into grapheme clusters, one cell each, as ratatui does when it writes a string.
+# Split strings into grapheme clusters, one per cell, as ratatui does when writing a string.
 unicode-segmentation.workspace = true
-# The baseline stack. Default features off and the two features Arko asks for, plus the one that
-# opens the backend's writer, so the bytes it wrote can be read back. It changes no behaviour.
+# Match Arko's two features with defaults off. Also expose the backend writer to read back output
+# bytes without changing how the backend writes them.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "underline-color", "unstable-backend-writer"] }
 # For the synchronized update commands around a frame. ratatui builds its backend on this crate.
 crossterm = { version = "0.29", default-features = false }
-# Counts allocations. A counting allocator is `unsafe impl GlobalAlloc`, and unsafe code lives only in
-# the files AGENTS.md lists, so the crate that holds it is a dependency.
+# Counting allocations requires an `unsafe impl GlobalAlloc`. Use a dependency to keep unsafe code
+# within the files listed in AGENTS.md.
 stats_alloc = "0.1.10"
-# The stack under test, its buffer and its encoder, which the feature makes reachable here.
+# The feature exposes the encoder so the benchmark can measure it alongside the buffer.
 termelon = { workspace = true, features = ["unstable-encoder"] }
 
 [dev-dependencies]

@@ -1,8 +1,8 @@
-//! What known terminals support that the probe can't ask, by terminal and version.
+//! Capabilities the probe can't query, by terminal and version.
 //!
-//! Each row says where its facts come from. The table starts from the project's survey of
-//! terminals, their docs and code, and measured runs of real programs in them. Where a row says
-//! `Unknown`, nothing checked it, and the library treats the feature as it treats any unknown one.
+//! Each row cites its sources. The table draws on a survey of terminals, their documentation and
+//! code, and measurements of real programs running in them. An `Unknown` entry means the feature
+//! hasn't been checked. The usual fallback for unknown support applies.
 
 use super::{ColorDepth, GlyphSupport, Support, WidthProfile};
 
@@ -35,7 +35,7 @@ pub(crate) struct Row {
     /// Background colour erase, from the terminal's terminfo entry in ncurses' database where it
     /// has one.
     pub(crate) bce: Support,
-    /// xterm's modifyOtherKeys, which the library turns on where the kitty protocol isn't.
+    /// Support for xterm's modifyOtherKeys as a fallback for the kitty keyboard protocol.
     pub(crate) modify_other_keys: Support,
     /// Scrolled regions of rows, `Yes` where the harness's `scroll` scene matched the emulator
     /// in the terminal matrix (`.github/workflows/terminals.yml`).

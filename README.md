@@ -7,33 +7,31 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/mesa-hills-research/termelon/main/docs/images/agent-demo-still.svg">
-  <img src="https://raw.githubusercontent.com/mesa-hills-research/termelon/main/docs/images/agent-demo.svg" alt="A coding agent's screen drawn with Termelon, under its mascot, a winking face over a slice of melon. A request is sent, a reply streams in, and three tools run, one of them an edit shown with its diff.">
+  <img src="https://raw.githubusercontent.com/mesa-hills-research/termelon/main/docs/images/agent-demo.svg" alt="Termelon draws a coding agent's screen below its mascot. A face winks over a slice of melon. The user sends a request and the reply streams in. Three tools run and a diff shows the edit made by one of them.">
 </picture>
 
 `cargo run --example agent_demo` plays this demo from a checkout.
 
-A terminal user interface library for Rust. It covers the whole stack a full-screen terminal program
-needs, in pure Rust:
+Termelon is a pure Rust library for building full-screen terminal interfaces.
 
-- terminal setup and raw mode on Linux, macOS and Windows (conhost and Windows Terminal)
-- input, with the kitty keyboard protocol, Windows key records, SGR mouse, bracketed paste and focus
-- a 16-byte cell buffer with grapheme clusters, wide characters, true colour, underline styles and
-  hyperlinks
-- diffed output, written as one synchronized update per frame by a thread of its own
-- capability detection in one round trip, with fallbacks for terminals that lack a feature
-- text, a small layout, the basic widgets, and a feed view for long, live lists that keeps the
-  reader's place
-- a test terminal backed by a terminal emulator, for goldens of what a terminal really shows
+A program might count two cells for a family emoji that takes up six on screen, or send true colour
+to a terminal that can display only 256 colours. In one round trip Termelon detects what the
+terminal supports. It measures text the way the terminal does and falls back to supported output
+when a feature is missing.
 
-It has no C dependencies, and its unsafe code is limited to the operating system calls that need it,
-each explained in [Why this is safe](https://github.com/mesa-hills-research/termelon/blob/main/docs/why-this-is-safe.md).
+- terminal setup and raw mode
+- input handling for the kitty keyboard protocol, Windows key records, SGR mouse, bracketed paste,
+  and focus events
+- a buffer of 16-byte cells with support for grapheme clusters, wide characters, true colour,
+  underline styles, and hyperlinks
+- a dedicated writer thread that sends the changes since the last frame in one synchronized update
+  so drawing never waits for a slow terminal
+- text, basic layout, widgets, and a feed view that keeps your place in long, live lists
+- an emulated terminal for golden tests of what appears on screen
 
-Terminal programs go wrong where the layers meet. A program measures a family emoji as two cells
-while the terminal draws it in six, or writes true colour to a terminal that shows 256. Termelon owns
-the path from the terminal's modes to the bytes of each frame, so it measures text the way the
-terminal does, asks once what the terminal supports, and lowers what it writes to match. Each frame
-is diffed against the last and written by a thread of its own, so drawing never waits for a slow
-terminal.
+Termelon has no C dependencies. It uses unsafe code only for operating system calls that require it.
+[Why this is safe](https://github.com/mesa-hills-research/termelon/blob/main/docs/why-this-is-safe.md)
+explains each call.
 
 ## Add it
 
@@ -41,7 +39,7 @@ terminal.
 cargo add termelon
 ```
 
-To test a program against an emulated terminal, add the `testing` feature as a dev-dependency:
+To test a program against an emulated terminal, enable `testing` on the dev-dependency:
 
 ```sh
 cargo add --dev termelon --features testing
@@ -65,7 +63,7 @@ fn main() -> Result<(), termelon::Error> {
             let block = Block::bordered().title(" Termelon ");
             frame.render_widget(Paragraph::new(text).block(block), frame.area());
         })?;
-        // A frame isn't drawn while the terminal is still taking the last one, so look again soon.
+        // Retry soon if the writer is still sending the previous frame.
         let wait = if matches!(drawn, Drawn::Held) {
             Duration::from_millis(10)
         } else {
@@ -89,52 +87,54 @@ is a larger program. Run it from a checkout with `cargo run --example todo`.
 
 ## Against ratatui and crossterm
 
-The output layer against ratatui 0.30 with crossterm 0.29, on frames recorded from a terminal coding
-agent's screen. Lower is better in every row.
+The benchmark replayed frames from a terminal coding agent through Termelon's output layer and
+through ratatui 0.30 with crossterm 0.29.
 
 | Workload | Measure | Termelon | ratatui + crossterm |
 |---|---|---|---|
-| Idle, 200×60 (only a spinner, a shimmer and a timer change) | Diff and encode time | 5.3 µs | 79.7 µs |
-| Idle, 200×60 (only a spinner, a shimmer and a timer change) | Bytes per frame | 158.5 | 220.1 |
-| Idle, 200×60 (only a spinner, a shimmer and a timer change) | Allocations per frame | 0 | 2.1 |
-| Streaming, 120×40 (a reply grows a word a frame) | Diff and encode time | 2.6 µs | 32.4 µs |
-| Streaming, 120×40 (a reply grows a word a frame) | Bytes per frame | 632.0 | 1,361.6 |
-| Streaming, 120×40 (a reply grows a word a frame) | Allocations per frame | 0 | 3.3 |
+| Idle, 200×60 (only a spinner, a shimmer, and a timer change) | Diff and encode time | 5.3 µs | 79.7 µs |
+| | Bytes per frame | 158.5 | 220.1 |
+| | Allocations per frame | 0 | 2.1 |
+| Streaming, 120×40 (one new word per frame in a reply) | Diff and encode time | 2.6 µs | 32.4 µs |
+| | Bytes per frame | 632.0 | 1,361.6 |
+| | Allocations per frame | 0 | 3.3 |
 | Full redraw, 300×100 (after a resize) | Diff and encode time | 177.9 µs | 554.3 µs |
-| Full redraw, 300×100 (after a resize) | Bytes per frame | 6,579.0 | 35,889.3 |
-| Full redraw, 300×100 (after a resize) | Allocations per frame | 0 | 26.3 |
+| | Bytes per frame | 6,579.0 | 35,889.3 |
+| | Allocations per frame | 0 | 26.3 |
 
-Times are the median frame and bytes and allocations the mean frame. They come from 99 recorded
-frames of the idle workload, 299 of streaming and 6 of the full redraw, played through both stacks in
-turns 10 times on one core of a Ryzen 7 9800X3D with rustc 1.97.1 in release mode (`tools/bench`, with
-recordings that aren't in the repository).
+The table shows median time and mean bytes and allocations per frame. Each stack replayed 99 idle
+frames, 299 streaming frames, and 6 full redraws. The stacks took turns over 10 rounds on one core
+of a Ryzen 7 9800X3D. The benchmark (`tools/bench`) ran in release mode with rustc 1.97.1. The
+recordings are kept outside the repository.
 
-The times leave out filling the buffer, which takes Termelon 1.3 to 1.5 times as long as ratatui in the
-same run, and the hand-off to the writer thread. The recorded screens paint a background on every
-cell, which is why a full redraw writes so little. Where the terminal doesn't erase with the current
-background (tmux and GNU screen), a recorded full redraw writes about 0.96 of ratatui's bytes.
-[RESULTS.md](https://github.com/mesa-hills-research/termelon/blob/main/tools/bench/RESULTS.md) has the
-whole run, the machine and the command.
+The timings exclude filling the buffer and handing the frame to the writer thread. In the same run,
+Termelon took 1.3 to 1.5 times as long as ratatui to fill the buffer.
+
+The recorded screens paint a background on every cell. A full redraw takes very few bytes when the
+terminal erases with the current background. Neither tmux nor GNU screen does, so Termelon writes
+about 96% as many bytes as ratatui for a recorded full redraw on those terminals. See
+[RESULTS.md](https://github.com/mesa-hills-research/termelon/blob/main/tools/bench/RESULTS.md) for
+the full results, hardware, and command.
 
 ## Platforms and Rust version
 
-Linux, macOS and Windows (conhost and Windows Terminal) are built and tested in CI, and FreeBSD is
-checked to build. The minimum supported Rust version is 1.89, which CI tests too. A harness also runs
-the library in real terminals, among them tmux, kitty, xterm, WezTerm, VTE, Alacritty, Konsole, foot
-and Ghostty, and compares what each shows with the emulator.
+Termelon is tested on Linux, macOS, and Windows (conhost and Windows Terminal). The tests also
+run on Rust 1.89, the minimum supported version. For FreeBSD only the build is checked.
+
+The [terminal tests](https://github.com/mesa-hills-research/termelon/blob/main/docs/real-terminals.md)
+compare screens from real terminals with the emulator's output.
 
 ## Docs
 
 - [How it works](https://github.com/mesa-hills-research/termelon/blob/main/docs/how-it-works.md)
-- [Capabilities](https://github.com/mesa-hills-research/termelon/blob/main/docs/capabilities.md), what's detected and the fallbacks
-- [Feeds](https://github.com/mesa-hills-research/termelon/blob/main/docs/feed.md), for long, live lists that keep the reader's place
-- [Testing](https://github.com/mesa-hills-research/termelon/blob/main/docs/testing.md), with the test terminal and goldens
+- [Capability detection and fallbacks](https://github.com/mesa-hills-research/termelon/blob/main/docs/capabilities.md)
+- [Feeds that keep the reader's place in long, live lists](https://github.com/mesa-hills-research/termelon/blob/main/docs/feed.md)
+- [Testing with the test terminal and golden files](https://github.com/mesa-hills-research/termelon/blob/main/docs/testing.md)
 - [Porting from ratatui and crossterm](https://github.com/mesa-hills-research/termelon/blob/main/docs/porting-from-ratatui.md)
-- [Testing in real terminals](https://github.com/mesa-hills-research/termelon/blob/main/docs/real-terminals.md)
-- [Internals](https://github.com/mesa-hills-research/termelon/blob/main/docs/internals.md), the private interfaces between the parts
+- [Internals and private interfaces between components](https://github.com/mesa-hills-research/termelon/blob/main/docs/internals.md)
 - [Changelog](https://github.com/mesa-hills-research/termelon/blob/main/CHANGELOG.md)
 
-`termelon-vt`, the emulator the test terminal uses, is a crate of its own with no dependency on
+The test terminal uses the `termelon-vt` emulator. This separate crate has no dependency on
 `termelon`.
 
 ## License

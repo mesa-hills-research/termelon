@@ -1,4 +1,4 @@
-//! The bytes each terminal sends for keys, mouse events, pastes and focus, from xterm's control
+//! The bytes each terminal sends for keys, mouse events, pastes, and focus, from xterm's control
 //! sequences document and the kitty keyboard protocol's specification.
 
 use termelon_vt::KeyKind::{Press, Release, Repeat};
@@ -164,8 +164,8 @@ fn modify_other_keys_level_1_only_where_a_modifier_would_be_lost() {
     );
 }
 
-/// Konsole's keys after its `default.keytab`: Shift+Enter, F1 to F4 with modifiers, and Shift
-/// with the keys that scroll its main screen.
+/// Checks Shift+Enter, modified F1 through F4, and Shift with the keys that scroll the main
+/// screen against Konsole's `default.keytab`.
 #[test]
 fn konsole_keys() {
     let main = [

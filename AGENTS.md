@@ -1,24 +1,26 @@
 # Notes for coding agents
 
-Termelon is a terminal UI framework in pure Rust. README.md says what it does and `docs/` how it works.
+Termelon is a terminal UI framework written in pure Rust. See `README.md` for an overview and `docs/`
+for how it works.
 
-- Pure Rust. A new dependency needs a reason in its `Cargo.toml` comment, and nothing may need a C or
-  C++ toolchain or system headers to build.
-- `unsafe` lives only in `crates/termelon/src/sys/macos.rs`, `crates/termelon/src/sys/windows/console.rs`
-  and the harness's Windows driver. Each block holds one unsafe operation, has a `// SAFETY: [id]`
-  comment, and has an entry with that id in `docs/why-this-is-safe.md`. The inventory test enforces it.
-- The lints in the workspace `Cargo.toml` are deliberate, each with its reason. Fix the code rather than
-  allowing a lint, and when an allow is right, use `#[expect(lint, reason = "...")]` at the narrowest
-  scope.
-- The library never writes to the terminal except through its writer thread, never prints, never
-  panics on input or on the system's errors, and never ends the process.
-- A change in behaviour comes with a test. Output changes are checked against `termelon-vt`, the
-  emulator crate, which fails on any sequence it doesn't know.
-- `termelon-vt` doesn't depend on `termelon`, so it stays an independent check of what the library
-  writes.
-- Tests, fixtures, examples and docs use made-up paths and names, never a real machine's or person's.
-- Commit subjects are plain sentences saying the behaviour. Messages are public, so they say what changed
-  and why for any user of the project.
-- Everything a user reads (docs, comments, error messages) uses the fewest plain words that keep the
-  meaning. Join clauses with a period or a comma, not a colon or a semicolon. Error messages are
-  lowercase phrases that callers put into sentences of their own.
+- Explain each new dependency in a `Cargo.toml` comment. The build must not require a C or C++
+  toolchain or system headers.
+- Use `unsafe` only in `crates/termelon/src/sys/macos.rs`, `crates/termelon/src/sys/windows/console.rs`,
+  and the harness's Windows driver. Limit each block to one unsafe operation. Give it a
+  `// SAFETY: [id]` comment and a matching entry in `docs/why-this-is-safe.md`. The inventory test
+  checks the file paths, comments, and entries.
+- Each lint in the workspace `Cargo.toml` is deliberate and has a reason. Fix the code rather than
+  disabling the lint. If an exception is appropriate, use `#[expect(lint, reason = "...")]` at the
+  narrowest possible scope.
+- Only the writer thread writes to the terminal. The library never prints, never panics on input or
+  system errors, and never ends the process.
+- Test each change in behaviour. Check output changes against the `termelon-vt` emulator. It fails on
+  any sequence it doesn't recognize.
+- Keep `termelon-vt` independent of `termelon` so it can check the library's output.
+- Use made-up paths and names in tests, fixtures, examples, and docs. Don't use names or paths from
+  real machines or people.
+- Describe the behaviour in a plain sentence in the commit subject. Commit messages are public, so
+  explain what changed and why for any user of the project.
+- Use the fewest plain words that keep the meaning in docs, comments, and error messages. Join clauses
+  with a period or a comma, not a colon or a semicolon. Write error messages as lowercase phrases so
+  callers can use them in sentences of their own.

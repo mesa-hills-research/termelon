@@ -1,17 +1,16 @@
 # How it works
 
-Termelon owns the terminal from the moment a program opens it until it gives it back. The program
-draws frames into a cell buffer and reads events, and two threads of the library's own do the
-reading and writing.
+Termelon manages the terminal from open to close. Your program draws frames into a cell buffer
+and reads events. Two dedicated threads handle terminal input and output.
 
 ## Crates
 
 | Crate | Holds |
 |---|---|
 | `crates/termelon` | The library |
-| `crates/termelon-vt` | A terminal emulator library, which tests use to see what a terminal would show. It doesn't depend on `termelon`, so it checks the library's output independently |
-| `tools/probe` | A program run inside real terminals, which measures them and draws test scenes |
-| `tools/harness` | Starts real terminals with the probe, drives them and reads back what they show |
+| `crates/termelon-vt` | A terminal emulator for testing what appears on screen. It checks the library's output independently because it doesn't depend on `termelon`. |
+| `tools/probe` | Measures real terminals and draws test scenes inside them |
+| `tools/harness` | Starts real terminals with the probe, drives them, and reads back their screens |
 | `tools/bench` | Workloads that compare the output layer with ratatui and crossterm |
 
 The tools aren't published, so ratatui and crossterm never enter a user's dependency tree.
@@ -20,23 +19,24 @@ The tools aren't published, so ratatui and crossterm never enter a user's depend
 
 | Module | Holds |
 |---|---|
-| `terminal` | `Terminal`, `Options`, `draw`, out-of-band commands, close and restore |
-| `frame` | `Frame`, the cursor request, partial frames |
-| `buffer` | `Cell`, `Buffer`, the cluster table and the extras table |
-| `style` | `Color`, `Modifier`, `UnderlineStyle`, `Style` |
-| `text` | `Span`, `Line`, `Text`, grapheme iteration, widths, wrapping |
-| `layout` | `Position`, `Size`, `Rect`, `Layout`, `Constraint` |
-| `widgets` | `Widget`, `Block`, `BorderSet`, `Clear`, `Paragraph` |
-| `output` | The diff, the encoder, the writer thread |
-| `event` | `Event` and its types, the tokenizer, the decoders, `Events` |
-| `caps` | `Capabilities`, the startup probe, environment rules, the table of known terminals |
-| `sys` | The private platform layer, in `unix`, `macos` and `windows` |
-| `testing` | `TestTerminal`, screen text, styled text, goldens |
+| `terminal` | `Terminal`, `Options`, `Events`, `draw`, out-of-band commands, close, and restore |
+| `frame` | `Frame`, the cursor request, and partial frames |
+| `buffer` | `Cell`, `Buffer`, the cluster table, and the extras table |
+| `style` | `Color`, `Modifier`, `UnderlineStyle`, and `Style` |
+| `text` | `Span`, `Line`, `Text`, grapheme iteration, widths, and wrapping |
+| `layout` | `Position`, `Size`, `Rect`, `Layout`, and `Constraint` |
+| `widgets` | `Widget`, `Block`, `BorderSet`, `Clear`, `Paragraph`, and `FeedView` |
+| `feed` | Scrolling and placement for `FeedView` and other renderers |
+| `output` | The diff, the encoder, and the writer thread |
+| `event` | `Event` and its types, the tokenizer, and decoders |
+| `caps` | `Capabilities`, the startup probe, environment rules, and the table of known terminals |
+| `sys` | Private platform code in `unix`, `macos`, and `windows` |
+| `testing` | `TestTerminal`, screen text, styled text, and golden files |
 
 ## Threads
 
-The library never owns the program's loop. `Terminal::open` starts two threads and hands the
-program a `Terminal` to draw with and an `Events` to read from.
+Your program controls the event loop. `Terminal::open` starts two threads and returns a
+`Terminal` for drawing. Call `terminal.events()` to get an `Events` handle for reading input.
 
 ```
  program thread                         reader thread                      writer thread
@@ -45,78 +45,95 @@ program a `Terminal` to draw with and an `Events` to read from.
  the probe ── queries ──► writer         replies ──► reply slot
 ```
 
-- The reader thread waits on the terminal's input, a signal pipe and a wake pipe, with `poll` on
-  Linux and the BSDs, `select` on macOS (whose `poll` doesn't work on `/dev/tty`) and
-  `WaitForMultipleObjects` on Windows. It decodes what it reads and queues the events.
-- `Events` is the program's end of the queue. `next_timeout` blocks, `try_next` doesn't, `batch`
-  returns everything already queued, and `next` returns a future that works on any executor. It
-  keeps the waker of every pending poll, so no event waits for something else to wake the task.
-- The reader keeps the terminal's size in an atomic, which `Terminal::size` reads without a system
-  call. `draw` asks the system for the size once a frame as well, since SIGWINCH reaches only the
-  terminal's foreground process group.
-- `draw` renders, diffs and encodes on the program's thread, which is CPU work only, then hands the
-  bytes to the writer. Nothing on the program's thread can block on the terminal.
-- The writer thread writes packets in order. A terminal that stops reading holds up that thread
-  alone.
+On Unix the reader thread waits for terminal input, a signal pipe, and a wake pipe. It uses `poll`
+on Linux and the BSDs and `select` on macOS because `poll` doesn't work on `/dev/tty` there. On
+Windows it waits for console input and a wake event with `WaitForMultipleObjects`. It decodes the
+input and queues the events.
+
+Use `Events` to read the queue. `next_timeout` blocks and `try_next` doesn't. `batch` returns all
+queued events. `next` returns a future that works on any executor. The queue keeps the waker for
+each pending poll so tasks needn't wait for another wakeup when an event arrives.
+
+The reader stores the terminal size in an atomic. `Terminal::size` reads it without a system
+call. `draw` also queries the system once per frame because only the terminal's foreground
+process group receives SIGWINCH.
+
+`draw` renders, diffs, and encodes on the program's thread. This work uses only the CPU. It passes
+the bytes to the writer thread to write the packets in order. If the terminal stops reading, only
+the writer blocks.
 
 ## Frames
 
-`Terminal::draw(|frame| ...)` returns `Drawn::Held` without calling the closure while the writer is
-still busy with an earlier frame, and `Terminal::written()` completes when it's idle again. The frame
-drawn then carries every change since the last one the terminal took, so a slow terminal gets one
-current frame rather than a backlog. When the writer is idle, `draw` resets the back buffer, runs the
-closure, diffs the result against the front buffer (what the terminal shows once every packet so far
-is written), encodes the changes into one packet, swaps the buffers and returns
-`Drawn::Written`.
+If the writer is still busy with an earlier frame, `Terminal::draw(|frame| ...)` returns
+`Drawn::Held` without calling the closure. `Terminal::written()` completes when the writer is
+idle again. The next frame includes every change since the last frame the terminal accepted, so a
+slow terminal gets the current frame instead of a backlog.
 
-A resize, a resume and `Terminal::clear()` make the next frame a full redraw. The flag survives
-`Held` and clears only when a full frame reaches the writer. A full redraw clears with `CSI 2 J` and
-writes the cells that aren't blank. Where the capabilities say the terminal erases with the pen's
-background (`bce`), it clears in the background most spaces have, and writes only what differs
-from that. Nothing ever asks the terminal where its cursor is.
+When the writer is idle, `draw` resets the back buffer and runs the closure. It compares the
+result with the front buffer. That buffer represents what the terminal will show once the writer
+has sent all pending packets. `draw` encodes the changes in one packet, swaps the buffers, and
+returns `Drawn::Written`.
 
-`Terminal::draw_regions(&[Rect], ...)` is the partial frame. The closure draws into the front buffer
-with every write clipped to the regions, and only those regions are diffed and written, so an
-animation costs the size of what moves.
+A resize, a resume, or a call to `Terminal::clear()` forces a full redraw. `Held` leaves the flag
+set until a full frame reaches the writer. A full redraw clears the screen with `CSI 2 J` and
+writes the nonblank cells. If the terminal supports erasing with the pen's background (`bce`),
+Termelon clears the screen to the background colour most spaces share. It then writes only cells
+that differ from that background. Drawing never queries the cursor position.
 
-`testing::TestTerminal` takes the same steps with the same buffers and encoder, and feeds the bytes
-to `termelon-vt` instead of a writer, so a test sees what a terminal would show.
+Use `Terminal::draw_regions(&[Rect], ...)` to draw a partial frame. The closure draws into the
+front buffer. Termelon clips writes to the regions and compares only those regions and any cells
+affected by a wide character crossing a boundary. It writes the changes so the cost of animation
+scales with the area that moves.
+
+`testing::TestTerminal` follows the same steps with the same buffers and encoder. It sends the
+bytes to `termelon-vt` instead of the writer so tests see what a terminal would display.
 
 ## Cells and widths
 
-A `Cell` is 16 bytes and `Copy`. It holds one character's UTF-8 inline, or a tag and an index into
-the buffer's cluster table for a longer grapheme cluster, so the encoder copies most symbols
-straight to the output. Rare data (underline colour, hyperlinks) sits in a per-buffer extras table.
-The trailing cells of a wide character carry a continuation tag, and the buffer keeps one invariant,
-which is that a wide character always has all its continuation cells and none is ever without its
-leader.
+A `Cell` occupies 16 bytes and implements `Copy`. It stores a single character inline as UTF-8 so
+the encoder can copy most symbols straight to the output. For longer grapheme clusters it stores
+a tag and an index into the buffer's cluster table. Each buffer has a separate table for rare
+data such as underline colours and hyperlinks.
 
-A cluster's width is decided once, when it's written, by the buffer's `WidthProfile`. Programs
-measure with the same one, since `Terminal::open` makes the terminal's the process's profile, which
-`text::width_profile` returns and `text::width`, the text types' `width` and `Buffer::empty` use.
-Tests set one for their own thread with `text::with_width_profile`. Cells whose width terminals
-disagree on (emoji sequences, and emoji newer than many terminals' width tables) are marked. The
-encoder writes spaces over such a cell's cells first, then the cluster, then again the cells that
-the widest measure of it would cover, placing each absolutely, so a terminal that measures
-differently shows blanks in that cluster's cells and nothing wrong around it. One that the widest
-measure wouldn't fit before the right edge stays blank, since a terminal pushes a cluster too wide
-for the room left over the cells before it. East Asian ambiguous characters follow the profile
-without a mark. They include box drawing and the Greek and Cyrillic alphabets, which every measured
-terminal draws narrow unless it's set for East Asian text, and a resync after each would make them
-several times longer to write.
+The trailing cells of a wide character have a continuation tag. The buffer keeps every wide
+character together with all its continuation cells. A continuation cell always has a leading
+cell.
+
+The buffer's `WidthProfile` determines a cluster's width once at write time. `Terminal::open`
+sets the process profile to match the terminal. `text::width_profile` returns that profile.
+`text::width`, the text types' `width` methods, and `Buffer::empty` all use it. Tests can set a
+profile for the current thread with `text::with_width_profile`.
+
+Termelon marks cells whose widths vary between terminals. Examples include emoji sequences and
+emoji too new for many terminals' width tables. The encoder writes spaces over the cluster's
+cells, then writes the cluster. Next it rewrites any neighbouring cells the widest rendering of
+the cluster would cover. It positions each cell using absolute coordinates. A terminal that
+disagrees about the width can leave blanks within the cluster but won't misplace surrounding text.
+
+If the widest possible rendering won't fit before the right edge, the encoder leaves the cluster
+blank. Otherwise a terminal could push the cluster back over the preceding cells.
+
+East Asian ambiguous characters follow the width profile without a mark. These include
+box-drawing characters and the Greek and Cyrillic alphabets. Every terminal measured draws them
+narrow unless configured for East Asian text. Resynchronizing the cursor after each would make
+these characters take several times longer to write.
 
 ## Output
 
-The diff compares rows as slices, finds the changed runs, treats a wide character as one unit, and
-merges two runs when resending the cells between them is cheaper than moving the cursor. The encoder
-writes the runs with the shortest cursor moves, the fewest SGR parameters from the terminal's current
-pen, and colours lowered to the terminal's depth. A row that ends in spaces of the default
-background ends with `CSI K`, and so does one that ends in spaces of another background where the
-terminal erases with the pen's background (`bce`). Elsewhere those are written as spaces, so
-terminals with and without that erase agree. It never writes an empty SGR, which would reset
-everything. Autowrap is off while the program has the screen, so the last column never scrolls.
+The diff compares rows as slices and finds runs of changed cells. It treats each wide character
+as a unit. If resending the cells between two runs costs less than moving the cursor, it merges
+the runs.
 
-A frame's packet is one write.
+The encoder uses the shortest cursor moves and the fewest SGR parameters needed to change the
+current pen. It maps colours to the terminal's colour depth. An empty SGR would reset everything,
+so the encoder never sends one. Termelon disables autowrap while it controls the screen to
+prevent writes in the last column from scrolling it.
+
+For trailing spaces with the default background the encoder uses `CSI K`. It does the same for
+other background colours if the terminal erases with the pen's background (`bce`). Otherwise it
+writes those spaces explicitly so the result looks the same on both kinds of terminal.
+
+The writer sends a frame's packet in one write:
 
 ```
 CSI ? 2026 h                      begin the synchronized update, unless the terminal lacks it
@@ -129,158 +146,189 @@ CSI ? 25 h                        show it, if the frame has one
 CSI ? 2026 l                      end the synchronized update
 ```
 
-A frame that changes no cell writes only a cursor move when the cursor moved, and nothing otherwise.
+If no cells change and no redraw is due, the encoder sends only cursor updates. If the cursor
+also stays the same, it sends nothing.
 
-A widget whose rows moved, such as `FeedView` on a scroll, says so with `Buffer::note_scroll`. Where
-`Capabilities::scroll_regions` is `Yes`, the encoder then sets a scroll region over those rows,
-deletes or inserts lines at its top (`CSI n M`, `CSI n L`), and writes only the rows that came in
-and any cells of the region outside the widget. It places the cursor itself after setting the
-region and after resetting it, rather than counting on the terminal to put it home. It does so
-only when that costs fewer bytes than writing the rows, by the runs the diff would write either
-way, so a wrong note costs nothing.
+Widgets report row movement with `Buffer::note_scroll`. For example, `FeedView` reports a scroll.
+If `Capabilities::scroll_regions` is `Yes`, the encoder compares the runs the diff would write
+with and without scrolling. It scrolls only if that saves bytes, so an incorrect hint costs no
+extra bytes.
 
-Closing gives the terminal back, and so does dropping the `Terminal`, a panic (through the panic
-hook `Options::panic_hook` installs) and, where `Options::restore_on_signals` is on, a signal that
-ends the program. The reset packet is built at open from what was enabled, and grows with what the
-program turns on later, the mouse reports or the background. A mode the program turned off since
-stays in it until the end, since closing drops a packet whose write hasn't started, and turning a
-mode off twice changes nothing. It ends any synchronized update, puts back the
-background as it was at open if a program ever set it, pops the kitty keyboard flags, turns off the
-reports that were on, resets the pen, turns autowrap
-back on, resets the scroll region, leaves the alternate screen, shows the cursor and restores the
-title. A stop (SIGTSTP) writes the same reset and a run after it the setup again. When the writer is
-stuck mid-write, `RestoreHandle::restore_now` writes CAN, ST and the reset from a thread of its own,
-once, and the writer stops within the 4 KiB chunk it was writing.
+To scroll, the encoder sets a scroll region over the rows and deletes or inserts lines at the top
+(`CSI n M` or `CSI n L`). It writes just the new rows and any cells outside the widget that need
+updating within the region. After setting the region and again after resetting it, the encoder
+positions the cursor explicitly rather than assuming it moved home.
 
-`Terminal::set_background` sets the terminal's own background, the colour of the margin many
-terminals keep around the cells (a few pixels in VTE, 8 in Windows Terminal's default profile) and
-of cells with the default background. A program that paints its own background on every cell sets
-it to that colour, so the margin matches. It goes only to a terminal that reported its background
-at open.
+Closing or dropping the `Terminal` restores the terminal. The panic hook installed by
+`Options::panic_hook` also restores it on panic. With `Options::restore_on_signals` enabled,
+Termelon restores it on a signal that ends the program.
 
-The background goes back as it was at open. That may be the terminal's default, or a colour a
-shell's theme set over it with `OSC 11`. The first colour a program sets tells them apart. One
-write resets the background (`OSC 111`), asks for it (`OSC 11 ; ?`), sets the colour and asks DA1,
-so the reset never shows. The program waits for the answer, one round trip. An answer that matches
-the colour reported at open shows that colour was the default. The reported colour then goes back,
-for a terminal without `OSC 111`, and then `OSC 111`, so the default stays the default and a
-profile changed meanwhile shows its new colour. Until that answer, and when none comes or it
-differs, the colour goes back with `OSC 11` alone, so a colour set over the default is never lost.
-One set over the default in the default's own colour can't be told apart, and goes back as the
-default.
+Termelon builds a reset packet at open based on the modes it enabled. It updates the packet if
+the program later enables mouse reports or sets the background. Turning a mode off leaves it in
+the reset packet because closing drops queued writes that haven't started. Turning a mode off
+twice has no further effect.
 
-Once a program set the background, the reset keeps putting it back, also after
-`set_background(None)` put it back, since closing drops a packet that hasn't started and putting it
-back twice changes nothing.
+The reset ends any synchronized update and restores the original background if the program set
+one. It pops the kitty keyboard flags, disables active reports, resets the pen, and enables
+autowrap. It then resets the scroll region, leaves the alternate screen, shows the cursor, and
+restores the title.
 
-A process killed with SIGKILL can't put it back, and neither can the alternate screen or the modes,
-so the terminal keeps the colour until `printf '\e]111\a'` resets it. A program that sets the
-background later finds that colour set over the default, and keeps it. Some terminals take the
-colour and show it nowhere. Ptyxis 50 draws its own background behind VTE's cells, so its margin
-keeps the profile's colour.
+A stop (SIGTSTP) sends the same reset. Resuming sends the setup again. If the writer stalls
+mid-write, `RestoreHandle::restore_now` sends CAN, ST, and the reset once from a separate thread.
+The writer stops within its current 4 KiB chunk.
+
+`Terminal::set_background` changes the colour of cells with the default background and the margin
+many terminals leave around them. The margin is a few pixels wide in VTE and 8 pixels in Windows
+Terminal's default profile. If your program paints a background on every cell, set the terminal
+background to the same colour so the margin matches. Termelon sends the command only if the
+terminal reported its background at open.
+
+Termelon restores the background it found at open. This can be the terminal default or a colour
+set with `OSC 11` by a shell theme. To tell them apart, the first call that sets a colour resets
+the background (`OSC 111`), queries it (`OSC 11 ; ?`), sets the new colour, and sends DA1. A
+single write keeps the reset invisible. The program waits one round trip for the reply.
+
+- If the reply matches the colour reported at open, Termelon treats that colour as the default.
+  To restore it, Termelon sends the original colour for terminals without `OSC 111` support and
+  then sends `OSC 111`. A profile that changed in the meantime will show its new default. An
+  explicit setting identical to the default is indistinguishable and gets restored as the default
+  too.
+- Until the reply arrives, or if it's missing or different, Termelon restores the colour with
+  `OSC 11` alone. This preserves an explicit override.
+
+Once a program sets the background, the reset packet keeps restoring it even after
+`set_background(None)` has restored it. Closing can discard a pending write. Restoring the colour
+twice has no further effect.
+
+A process killed by SIGKILL can't restore the colour, screen, or modes. The terminal keeps the
+colour until you reset it with `printf '\e]111\a'`. A later program that sets the background sees
+the previous colour as an override and preserves it.
+
+Some terminals accept a colour without displaying it. Ptyxis 50 draws its own background behind
+VTE's cells, so the margin retains the profile colour.
 
 ## Input
 
-A tokenizer in the shape of the VT500 parser turns bytes into tokens (text, controls, escape
-sequences, strings, pastes) within fixed bounds, and the decoders turn tokens into events. A lone
-ESC at the end of what's available is the Esc key once `Options::escape_timeout` has passed without
-a following byte, 20 ms by default and 100 ms under the kitty keyboard protocol. On Windows the
-reader reads console input records, which the decoder turns into the same events. Replies to the
-library's queries go to the probe's reply slot, never to the event queue, and replies nobody waits
-for are dropped.
+The tokenizer follows the VT500 parser design. It converts bytes into tokens within fixed limits.
+The decoders convert text, controls, escape sequences, strings, and pastes into events.
+
+A lone ESC at the end of the available input becomes an Esc key if no further byte arrives within
+`Options::escape_timeout`. The default is 20 ms or 100 ms under the kitty keyboard protocol. On
+Windows the decoder converts console input records into the same events.
+
+Replies to the library's queries go to the probe's reply slot rather than the event queue.
+Termelon discards replies if nothing is waiting for them.
 
 ## Capabilities
 
-At open, before any event reaches the program, the probe writes one batch of queries ending with DA1
-(`CSI c`). Every terminal tested answers DA1, and terminals answer in order, so a query whose answer
-hasn't come by the time DA1's does is unsupported, and the probe takes one round trip. On Windows
-it waits up to 200 ms more, as [Windows consoles](#windows-consoles) explains. A terminal
-that doesn't answer at all is waited for up to `Options::probe_timeout`. Environment variables
-and a table of known terminals and versions fill in what can't be asked, and a reply always beats a
-variable. `TERMELON_CAPS` overrides any field.
+Before delivering any events to the program, the startup probe sends a batch of queries ending
+with DA1 (`CSI c`). Every terminal tested answers DA1. Terminals reply in order, so the probe can
+treat any query still unanswered at that point as unsupported. This takes one round trip. On
+Windows the probe waits up to 200 ms longer (see [Windows consoles](#windows-consoles)). If the
+terminal doesn't reply at all, the probe waits up to `Options::probe_timeout`.
 
-Where support is unknown, private modes are sent, since terminals ignore modes they don't know, and
-strings (OSC and DCS) aren't, since a terminal that doesn't parse them may print them.
+Termelon uses environment variables and a table of known terminals and versions for features it
+can't query. Replies take precedence over environment variables. Use `TERMELON_CAPS` to override
+individual fields.
+
+When support is unknown, Termelon sends private modes because terminals ignore modes they don't
+recognize. It avoids OSC and DCS strings because terminals that can't parse them might print
+them.
 
 ## Windows consoles
 
-A program's console is conhost's window, or a pseudoconsole (ConPTY) with a terminal on its other
-side, such as Windows Terminal. The pseudoconsole is the system's own conhost, or the
-`OpenConsole.exe` a terminal ships. These facts come from the console tests on Windows Server 2022
-(conhost 10.0.20348) and 2025 (10.0.26100), with Windows Terminal 1.23 and 1.25 and the
-pseudoconsole of Windows Terminal 1.25.
+On Windows a program runs either in a conhost window or in a pseudoconsole (ConPTY) connected to
+a terminal such as Windows Terminal. The pseudoconsole runs the system's conhost or an
+`OpenConsole.exe` bundled with the terminal.
 
-A console puts each reply to a query into its input as key records, one for each UTF-16 unit, with
-no virtual key, scan code or modifiers, the ESC too. Server 2022's conhost gives each character of
-its own replies a press and a release, and the rest a press alone. The replies a console makes
-itself arrive this way in records mode and in virtual terminal input mode alike. Who answers
-differs.
+The following observations come from console tests on Windows Server 2022 (conhost 10.0.20348)
+and 2025 (10.0.26100). The tests used Windows Terminal 1.23 and 1.25 and the pseudoconsole from
+Windows Terminal 1.25.
+
+A console puts query replies into its input as key records for each UTF-16 unit. None of the
+records have a virtual key, scan code, or modifiers, even for ESC. Server 2022's conhost sends a
+press and a release for each character of its own replies. The other consoles send only a press.
+Replies generated by the console itself arrive this way in both records mode and virtual terminal
+input mode. The source of the reply depends on the console and the query.
 
 | Query | conhost 2022 | conhost 2025 | system pseudoconsole 2022 | system pseudoconsole 2025 | Windows Terminal's pseudoconsole |
 |---|---|---|---|---|---|
-| DA1, DA2, cursor report | itself | itself | itself | itself | the terminal |
+| DA1, DA2, and cursor report | itself | itself | itself | itself | the terminal |
 | DECRQM, `CSI 18 t` | nobody | itself | the terminal | itself | the terminal |
 | kitty `CSI ? u` | nobody | nobody | the terminal | the terminal | the terminal |
 | XTVERSION | nobody | nobody | the terminal (it drops the reply) | the terminal | the terminal |
 | OSC 11 | nobody | nobody | the terminal (it drops the reply) | nobody | the terminal |
 
-conhost answers DA1 with `CSI ? 1 ; 0 c` on Server 2022 and `CSI ? 61 ; 1 ; 6 ; 7 ; 21 ; 22 ; 23 ;
-24 ; 28 ; 32 ; 42 c` on 2025. On 2025 it answers DECRQM for 2026 with "not recognised", so behind
-the system's pseudoconsole a terminal's synchronized output goes unseen. A pseudoconsole that
-answers DA1 itself does so at once, so the terminal's answers to the queries it passes on come
-after DA1's. That's why the probe waits for quiet after DA1 on Windows. Windows Terminal answers the kitty query
-with flags 0 from 1.25, and 1.23 doesn't answer it. Neither answers XTVERSION.
+conhost replies to DA1 with `CSI ? 1 ; 0 c` on Server 2022 and
+`CSI ? 61 ; 1 ; 6 ; 7 ; 21 ; 22 ; 23 ; 24 ; 28 ; 32 ; 42 c` on Server 2025. On Server 2025 it
+answers DECRQM for mode 2026 with "not recognised". This hides the terminal's synchronized output
+support behind the system pseudoconsole.
 
-In records mode a pseudoconsole makes records of its terminal's bytes.
+A pseudoconsole that answers DA1 itself does so immediately. The terminal's replies to forwarded
+queries arrive later, so the probe waits for a quiet interval after DA1 on Windows. Windows
+Terminal answers the kitty query with flags 0 starting in 1.25. Version 1.23 doesn't answer it.
+Neither version answers XTVERSION.
 
-- Known key sequences become the key's records (Up, F5, Ctrl+C, Alt+x), and win32-input-mode's
-  sequences the records they carry. Windows Terminal speaks win32-input-mode, so its keys arrive
-  whole.
-- Sequences the pseudoconsole doesn't know, a kitty `CSI 13 ; 2 u` or a late reply, pass as
-  characters with no key through Windows Terminal's. The system's drops them, except that Server
-  2025 turns the end of an XTVERSION reply into Alt+\.
-- Under Windows Terminal a cursor report arrives as F3, since `CSI 1 ; 1 R` is also F3's sequence.
+In records mode a pseudoconsole converts the terminal's bytes into input records:
+
+- Known key sequences become key records. Examples include Up, F5, Ctrl+C, and Alt+x. Sequences in
+  win32-input-mode become the records they encode. Windows Terminal uses this mode, so its keys
+  arrive intact.
+- Windows Terminal's pseudoconsole passes unknown sequences such as kitty's `CSI 13 ; 2 u` and
+  late replies as characters without a key. The system pseudoconsole drops them except that
+  Server 2025 converts the end of an XTVERSION reply into `Alt+\`.
+- Under Windows Terminal a cursor report arrives as F3 because `CSI 1 ; 1 R` is also the sequence
+  for F3.
 - A paste loses its bracketed-paste markers and arrives as typed keys.
-- A lone ESC arrives as Esc on Server 2022. Server 2025's pseudoconsole and Windows Terminal's hold
-  it.
-- A character its keyboard layout has no key for, such as an emoji, arrives from the system's
-  pseudoconsole as an Alt code, Alt held while keypad digits go down, with the character on Alt's
-  release, one per UTF-16 unit. It does so in virtual terminal input mode too. Windows Terminal's
-  passes it as a character.
-- SGR mouse reports become mouse records, and focus reports focus records, which Server 2022's
-  pseudoconsole drops.
+- A lone ESC arrives as Esc on Server 2022. The pseudoconsoles in Server 2025 and Windows
+  Terminal hold it.
+- If the keyboard layout has no key for a character (for example, an emoji), the system
+  pseudoconsole sends one Alt code per UTF-16 unit. It holds Alt while pressing keypad digits and
+  sends the character on release. This also happens in virtual terminal input mode. Windows
+  Terminal's pseudoconsole passes the character directly.
+- SGR mouse reports become mouse records and focus reports become focus records. Server 2022's
+  pseudoconsole drops focus records.
 
-In virtual terminal input mode the terminal's bytes pass as characters with no key, with three
-exceptions. The system's pseudoconsoles drop OSC strings, and Server 2022's DCS strings too. Those
-of Server 2025 and Windows Terminal drop focus reports. The system's sends Alt codes as above.
-Windows Terminal's kitty keys and their releases under the protocol's flags weren't measured, so
-records stay the input mode once the probe is done.
+In virtual terminal input mode the terminal's bytes pass as characters without a key. There are
+three exceptions:
 
-Key records written with `WriteConsoleInputW` come back from `ReadConsoleInputW` as written in
-records mode. In virtual terminal input mode the console turns each key press into what the key
-sends as characters, `ESC [ A` for Up and a carriage return for Shift+Enter, its modifiers lost.
-conhost passes the releases as written, and Windows Terminal drops them. A conhost window and
-Windows Terminal send focus records of their own as their windows gain focus, and a conhost window
-with mouse input on sends moves of the pointer over it.
-`ReadConsoleOutputCharacterW` gives a wide character once for its two cells, and U+FFFD for one
-outside the BMP.
+- The system pseudoconsoles drop OSC strings. Server 2022 also drops DCS strings.
+- The Server 2025 and Windows Terminal pseudoconsoles drop focus reports.
+- The system pseudoconsole sends Alt codes as described above.
 
-Output passes through Windows Terminal's pseudoconsole byte for byte, synchronized output, RGB
-colour, curly underlines, links and kitty pushes alike. Server 2025's passes it on with small
-rewrites, `CSI 0 m` as `CSI m` and an `id` added to each link. Server 2022's draws its own copy of
-the screen, so curly underlines are lost and a link's text comes apart from its sequence. Every
-pseudoconsole asks its terminal for the cursor position as it starts, and those of Server 2025 and
-Windows Terminal turn on focus reports and win32-input-mode.
+The tests didn't measure Windows Terminal's kitty keys and releases under the protocol's flags,
+so Termelon uses records mode after the probe.
 
-The runner's own console on both images is conhost with no window. `conhost.exe PROGRAM` opens a
-conhost window on Server 2025 too, and Windows Terminal's portable build runs on Server 2022.
+In records mode `ReadConsoleInputW` returns key records exactly as `WriteConsoleInputW` wrote
+them. In virtual terminal input mode the console converts key presses to characters and loses the
+modifiers. Up becomes `ESC [ A` and Shift+Enter becomes a carriage return. conhost passes
+releases unchanged and Windows Terminal drops them.
 
-Another process can drive a conhost window. Started with `CREATE_NEW_CONSOLE`, the console takes
-key records from `WriteConsoleInputW` and gives its cells to `ReadConsoleOutputW`, in any process
-that attaches to it with `AttachConsole`. `GetConsoleCursorInfo` says the cursor shows on the
-alternate screen whatever the program set. Windows Terminal's `exportBuffer` action writes the text
-of the screen it shows to a file, on a key that `SendInput` presses once the window is in front,
-and `--size` gives its window exactly the cells asked for. Both work on both images, with Windows
+Both conhost and Windows Terminal send focus records when their windows gain focus. A conhost
+window with mouse input enabled also reports pointer movement over the window.
+`ReadConsoleOutputCharacterW` returns a wide character once for its two cells. It returns U+FFFD
+for characters outside the BMP.
+
+Windows Terminal's pseudoconsole passes output through byte for byte. This includes synchronized
+output, RGB colour, curly underlines, links, and kitty flag pushes. Server 2025 rewrites `CSI 0 m`
+as `CSI m` and adds an `id` to each link. Server 2022 draws its own copy of the screen. It loses
+curly underlines and separates a link's text from its sequence.
+
+At startup every pseudoconsole queries its terminal for the cursor position. Server 2025 and
+Windows Terminal also enable focus reports and win32-input-mode.
+
+On both runner images the default console is conhost without a window. `conhost.exe PROGRAM`
+opens a conhost window even on Server 2025. The portable build of Windows Terminal runs on Server
+2022.
+
+If you start a conhost window with `CREATE_NEW_CONSOLE`, any process that attaches with
+`AttachConsole` can send key records with `WriteConsoleInputW` and read cells with
+`ReadConsoleOutputW`. On the alternate screen `GetConsoleCursorInfo` always reports a visible
+cursor regardless of the program's setting.
+
+Windows Terminal's `exportBuffer` action writes the visible screen text to a file. Once the
+window is in front, `SendInput` can press the key bound to this action. The `--size` option sets
+the window to the exact dimensions requested in cells. Both work on both images with Windows
 Terminal 1.23 installed and 1.25 portable.
 
 [Internals](internals.md) lists the private interfaces between these parts.

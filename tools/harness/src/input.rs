@@ -1,12 +1,13 @@
-//! Pressing the scripted keys and mouse events in a terminal, and holding what it sent for each
-//! against what `termelon-vt` says that terminal sends.
+//! Compares the bytes a real terminal sends for scripted key and mouse events with the bytes
+//! predicted by `termelon-vt`.
 //!
-//! The probe runs as `probe --keys MODE --input FILE --record FILE`. It turns the mode on, shows
-//! `probe-keys:ready`, and saves every byte it reads. The harness presses each event and then a
-//! `/`, which no event in the script sends and a US keyboard types without Shift, so it comes as
-//! itself in every mode, and the bytes split into one piece per event however the terminal's
-//! writes come. A fixture keeps the pieces, a line per event with its name
-//! and the bytes in hex, for the decoder's tests in `crates/termelon`.
+//! `probe --keys MODE --input FILE --record FILE` enables the requested mode, displays
+//! `probe-keys:ready`, and saves every byte it reads. The harness types `/` after each event. No
+//! scripted event sends `/` and a US keyboard types it without Shift in every mode. The separator
+//! lets the harness recover event boundaries regardless of how the terminal splits its writes.
+//!
+//! The decoder tests in `crates/termelon` use a fixture with one line per event giving its name
+//! and bytes in hex.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,7 @@ use crate::script;
 /// What the probe shows once the mode is on.
 pub const READY: &str = "probe-keys:ready";
 
-/// The modes the probe knows, the legacy encodings, the kitty keyboard protocol's flag 1 and
+/// The modes the probe knows, the legacy encodings, the kitty keyboard protocol's flag 1, and
 /// xterm's modifyOtherKeys at level 2.
 pub const MODES: [&str; 3] = ["legacy", "disambiguate", "modify-other-keys"];
 
@@ -204,10 +205,10 @@ pub fn version_slug(version: &str) -> String {
         )
 }
 
-/// Presses the script in a terminal in one mode, and holds each event's bytes against what
-/// `termelon-vt` sends under `profile` once it's seen the probe's setup. Keys go where the driver
-/// can press them, and mouse events, which no mode changes, in the legacy mode where it can make
-/// them.
+/// Runs the script in one mode and compares each event's bytes with the output of `termelon-vt`
+/// under `profile` after replaying the probe setup. Sends keys when the driver supports them.
+/// Mouse events are independent of the mode, so send them only in legacy mode on drivers with
+/// mouse support.
 ///
 /// # Errors
 ///
@@ -325,8 +326,8 @@ fn press(driver: &mut dyn Driver, mouse: bool) -> Result<Vec<(String, Event)>, E
             Err(Error::Unsupported(_)) => continue,
             Err(error) => return Err(error),
         }
-        // The separator goes the way the event went, since a driver's keys and raw bytes may take
-        // paths that don't keep their order, such as xdotool and a terminal's own command line.
+        // Send the separator through the same channel as the event. Different channels like
+        // xdotool and a terminal's command line may reorder the input.
         match event {
             Event::Key(..) => driver.send_keys(&[(Key::Char(char::from(SEPARATOR)), Mods::NONE)]),
             Event::Mouse(_) => driver.send_bytes(&[SEPARATOR]),

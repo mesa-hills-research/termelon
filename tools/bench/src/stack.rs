@@ -1,5 +1,5 @@
-//! What a benchmark needs from a terminal stack: build its buffer from a neutral frame, then diff it
-//! against the previous frame and encode the changes.
+//! Each terminal stack builds a buffer from a neutral frame, compares it with the previous frame,
+//! and encodes the changes.
 
 use crate::model::{Cursor, Frame};
 use crate::ratatui_stack::RatatuiStack;
@@ -14,9 +14,9 @@ pub(crate) trait Stack {
     /// Builds the stack's own buffer from `frame`.
     fn render(&mut self, frame: &Frame);
 
-    /// Diffs the rendered frame against the one before and encodes the changes, inside a
-    /// synchronized update, with the cursor at `cursor`. Returns the bytes written since the last
-    /// frame, which stay valid until the next call.
+    /// Compares the rendered frame with the previous frame and encodes the changes in a
+    /// synchronized update. Sets the cursor to `cursor`. Returns the bytes written since the
+    /// previous frame. They remain valid until the next call.
     fn present(&mut self, cursor: Cursor) -> &[u8];
 }
 

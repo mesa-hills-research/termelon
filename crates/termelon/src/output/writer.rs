@@ -1,22 +1,21 @@
-//! The writer, the one owner of the terminal's output while a program has it. Frames, out-of-band
-//! commands and probe queries reach it as packets, in order, and a thread of its own writes them. A
-//! terminal that stops taking output then holds up that thread alone. The program draws its next
-//! frame only once the writer has written the last one, so a terminal that takes output again gets
-//! the changes since the last frame it took.
+//! One thread owns terminal output while the program runs. It writes packets of frames,
+//! out-of-band commands, and probe queries in order. If the terminal stops reading, only that
+//! thread blocks. The program waits to draw until the writer has written the previous frame. When
+//! output resumes, the next diff starts from the last frame the terminal received.
 //!
-//! Giving the terminal back is one step, [`Writer::close`]. It ends the program's output, so
-//! nothing sent after it reaches the terminal, and queues the reset once, as a packet whose end in
-//! the output is recorded then and never moves. Only the writer's thread marks it written, once its
-//! bytes were. What follows (the program's tail) goes after it, and each [`Ticket`] that
-//! [`Writer::wait`] waits on is written only when its bytes were, and the reset too where it was
-//! given for it. A failure never counts as written. An end that can't count on the writer writes
-//! the reset itself ([`Takeover::reset_directly`]), once, from a thread of its own, and those that
-//! come meanwhile wait for what became of it. A writer whose thread didn't start fails to start,
-//! and one whose thread ended says so ([`Writer::failure`]) and wakes those waiting.
+//! [`Writer::close`] stops accepting program output and queues the reset once. It records a fixed
+//! end position for the reset before appending the program's final output. Only the writer thread
+//! can mark the queued reset as written. [`Writer::wait`] tracks progress up to a [`Ticket`]. A
+//! close ticket also requires the reset to have been written. A failed write never counts.
 //!
-//! Its state is behind one lock, held for no write, no wait but its own condvar's, and no call out.
-//! Those waiting are woken after it's let go. The record of the reset is outside it, so an end that
-//! can't count on the writer waits on no lock the writer holds.
+//! If the writer can't be relied on during shutdown, [`Takeover::reset_directly`] writes the
+//! reset once on a separate thread. Concurrent callers wait for the same result. The writer fails
+//! to start if it can't start its thread. If the thread exits unexpectedly, [`Writer::failure`]
+//! reports the error and the writer wakes any waiters.
+//!
+//! One lock protects the writer's state. Release it before writes, callbacks, and wakes. The only
+//! wait under this lock is on its own condition variable. A separate reset record lets shutdown
+//! proceed even if the writer's state lock is unavailable.
 
 use std::future::Future;
 use std::io::{self, Write};
@@ -27,33 +26,33 @@ use std::task::{Context, Poll, Waker};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-/// What a reset written without the writer starts with. CAN ends an escape sequence a write cut
-/// short left open, and ST (`ESC \`) a string.
+/// Prefix for a direct reset. CAN cancels an unfinished escape sequence and ST (`ESC \`)
+/// terminates an unfinished string.
 pub(crate) const CANCEL: &[u8] = b"\x18\x1b\\";
 
-/// How much the writer writes at once, so an end that takes over stops it within a chunk.
+/// Maximum bytes per chunk. The writer checks for takeover between chunks.
 const CHUNK: usize = 4096;
 
-/// How long an end that can't count on the writer tries for its lock.
+/// Time limit for acquiring the writer's lock during a takeover.
 pub(crate) const LOCK_WAIT: Duration = Duration::from_millis(50);
 
 /// How long the thread waits for output before it checks whether any handle is left.
 const IDLE_CHECK: Duration = Duration::from_secs(1);
 
-/// How often those waiting for a reset written without the writer look at its record.
+/// Polling interval for the result of a direct reset.
 const POLL: Duration = Duration::from_millis(5);
 
-/// No one writes the reset without the writer, or the thread to write it didn't start.
+/// No direct reset has started, or the reset thread failed to start.
 const NOT_STARTED: u8 = 0;
-/// A thread of its own writes it.
+/// A separate thread is writing the reset.
 const IN_FLIGHT: u8 = 1;
-/// That thread wrote it.
+/// The direct reset completed.
 const WRITTEN: u8 = 2;
-/// That thread couldn't write it (the terminal is gone), or it broke.
+/// The direct write failed or the reset thread panicked.
 const FAILED: u8 = 3;
 
-/// A handle on the writer. Clones share one queue and one thread, which ends when the last handle
-/// is dropped.
+/// A writer handle. Clones share one queue and one thread. The thread exits after the last handle
+/// drops.
 #[derive(Clone)]
 pub(crate) struct Writer {
     shared: Arc<Shared>,
@@ -96,15 +95,14 @@ impl Shared {
     }
 }
 
-/// The reset and what became of it, outside the writer's lock. Restore handles keep it after the
-/// writer's thread ends.
+/// The reset bytes and outcome. Restore handles can read this record without the writer's state
+/// lock even after the writer thread exits.
 struct Record {
-    /// What gives the terminal back. Its lock is held only to clone or replace it.
+    /// The reset bytes. Hold this lock only to clone or replace the `Arc`.
     reset: Mutex<Arc<[u8]>>,
-    /// The writer wrote the reset ([`Phase::Reset`]), for those who look without its lock.
+    /// Whether the writer reached [`Phase::Reset`].
     reset_written: AtomicBool,
-    /// Where the reset written without the writer is, [`NOT_STARTED`], [`IN_FLIGHT`],
-    /// [`WRITTEN`] or [`FAILED`].
+    /// The direct reset state is [`NOT_STARTED`], [`IN_FLIGHT`], [`WRITTEN`], or [`FAILED`].
     direct: AtomicU8,
 }
 
@@ -154,8 +152,7 @@ struct State {
     record: Option<Vec<u8>>,
 }
 
-/// An out-of-band command that waits for the next packet, where a later one of its kind replaces
-/// it.
+/// An out-of-band command held for the next packet. Only the latest command of each kind is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hold {
     Title,
@@ -263,8 +260,8 @@ pub(crate) fn spawn_named(name: &str, run: Box<dyn FnOnce() + Send>) -> io::Resu
 }
 
 impl Writer {
-    /// Starts the writer's thread, which writes to `out`. `reset` gives the terminal back. Fails
-    /// when the thread doesn't start.
+    /// Starts a thread to write to `out`. The `reset` bytes restore the terminal. Returns an
+    /// error if the thread can't start.
     pub(crate) fn spawn(out: impl Write + Send + 'static, reset: Vec<u8>) -> io::Result<Self> {
         Self::spawn_with(out, reset, &mut |run| spawn_named("termelon-writer", run))
     }
@@ -343,15 +340,14 @@ impl Writer {
         self.shared.thread.get().copied()
     }
 
-    /// Completes when everything sent so far was written, or the writer failed. It may complete
-    /// early, as a later packet can make the writer busy again, so check
-    /// [`is_idle`](Self::is_idle) again.
+    /// Completes when the writer finishes the output sent so far or fails. Another packet can
+    /// make the writer busy again, so recheck [`is_idle`](Self::is_idle).
     pub(crate) fn written(&self) -> Written<'_> {
         Written { writer: self }
     }
 
-    /// Queues `packet` after what was sent before. After [`close`](Self::close), or once an end
-    /// that couldn't count on the writer took over, it's dropped. Fails once the writer failed.
+    /// Queues `packet` in order. Drops it after [`close`](Self::close) or a takeover. Returns an
+    /// error if the writer has failed.
     pub(crate) fn send(&self, packet: Vec<u8>) -> Result<(), Failure> {
         if packet.is_empty() {
             return self.failure().map_or(Ok(()), Err);
@@ -377,9 +373,9 @@ impl Writer {
         Ok(())
     }
 
-    /// Holds `command` for the next packet the writer takes, which is at once while it's idle. A
-    /// later command of the same kind replaces it. Dropped after [`close`](Self::close), and fails
-    /// once the writer failed.
+    /// Holds `command` for the next packet. An idle writer takes it immediately. A newer command
+    /// of the same kind replaces it. Drops the command after [`close`](Self::close) and returns
+    /// an error if the writer has failed.
     pub(crate) fn hold(&self, kind: Hold, command: Vec<u8>) -> Result<(), Failure> {
         {
             let mut state = lock(&self.shared.state);
@@ -406,8 +402,8 @@ impl Writer {
         }
     }
 
-    /// What the writer wrote since the record started or was last taken, empty while it keeps
-    /// none.
+    /// Returns the bytes written since recording started or the last call to this method. Returns
+    /// an empty buffer when recording is off.
     pub(crate) fn take_recorded(&self) -> Vec<u8> {
         lock(&self.shared.state)
             .record
@@ -416,24 +412,24 @@ impl Writer {
             .unwrap_or_default()
     }
 
-    /// A written packet's buffer, emptied, or a new one, so a frame reuses it rather than
-    /// allocating.
+    /// Returns an empty buffer for the next frame. Reuses a written packet's allocation if
+    /// available.
     pub(crate) fn spare_buffer(&self) -> Vec<u8> {
         std::mem::take(&mut lock(&self.shared.state).spare)
     }
 
-    /// What gives the terminal back.
+    /// Returns the bytes that restore the terminal.
     pub(crate) fn reset(&self) -> Arc<[u8]> {
         self.shared.record.reset()
     }
 
-    /// Replaces the reset, which [`close`](Self::close) and a reset written without the writer
-    /// send. Once the program closed, the reset already queued stays.
+    /// Replaces the reset for [`close`](Self::close) and direct writes. A reset already queued by
+    /// `close` stays unchanged.
     pub(crate) fn set_reset(&self, reset: Vec<u8>) {
         *lock(&self.shared.record.reset) = reset.into();
     }
 
-    /// The ticket for everything sent so far, which [`wait`](Self::wait) waits on.
+    /// Returns a ticket for [`wait`](Self::wait) covering all output sent so far.
     pub(crate) fn ticket(&self) -> Ticket {
         Ticket {
             end: lock(&self.shared.state).queued,
@@ -441,17 +437,18 @@ impl Writer {
         }
     }
 
-    /// Ends the program's output and gives the terminal back. What was sent and no write has
-    /// started on is dropped, and the reset is queued, with where it ends recorded for good. Then
-    /// `tail`. Nothing sent from now on is written. Once more, it queues only `tail`. Returns the
-    /// ticket for this call's bytes, and whether this call ended the output.
+    /// Ends program output and restores the terminal. Drops pending bytes the writer hasn't
+    /// started writing. Queues the reset, records its end position permanently, and appends
+    /// `tail`. Subsequent sends are ignored. Repeated calls append only `tail`.
+    ///
+    /// Returns a ticket for this call's bytes and whether this call ended program output.
     pub(crate) fn close(&self, tail: &[u8]) -> (Ticket, bool) {
         let reset = self.shared.record.reset();
         let (ticket, ended) = {
             let mut state = lock(&self.shared.state);
             let ended = state.phase == Phase::Open;
             if ended {
-                // (What no write started on counts as settled.)
+                // Cancelled writes count as settled for outstanding tickets.
                 state.settled += state.pending.len() as u64;
                 state.pending.clear();
                 state.queue(&reset);
@@ -475,8 +472,8 @@ impl Writer {
         (ticket, ended)
     }
 
-    /// Waits at most `timeout` for the writer to write what `ticket` was given for, and the reset
-    /// too for a ticket from [`close`](Self::close).
+    /// Waits up to `timeout` for the output covered by `ticket` to settle. Tickets from
+    /// [`close`](Self::close) also require the writer to have written the reset.
     pub(crate) fn wait(&self, ticket: Ticket, timeout: Duration) -> Finish {
         let until = Instant::now() + timeout;
         let mut state = lock(&self.shared.state);
@@ -561,8 +558,8 @@ impl Future for Written<'_> {
     }
 }
 
-/// Writes the reset without the writer. Restore handles keep one, which holds the writer's thread
-/// up no longer than the writer's own handles do.
+/// A handle for resetting the terminal directly. Restore handles keep one without extending the
+/// lifetime of the writer thread.
 #[derive(Clone)]
 pub(crate) struct Takeover {
     writer: Weak<Shared>,
@@ -587,13 +584,16 @@ impl Takeover {
         self.writer.upgrade().map(|shared| Writer { shared })
     }
 
-    /// For an end that can't count on the writer (a stuck program, a failed writer), writes the
-    /// reset without it, unless the writer wrote it, and waits at most `wait` for what became of
-    /// it. Its record is outside the writer's lock, which this takes for no wait. The first call
-    /// (or the first after a thread that didn't start) claims it, stops the writer if it gets the
-    /// writer's lock within [`LOCK_WAIT`], and starts a thread with `spawn` that writes [`CANCEL`] and
-    /// the reset to what `out` opens. All calls then look at the record every few milliseconds until
-    /// their deadline.
+    /// Writes the reset directly if the program is stuck or the writer failed. Skips the write if
+    /// the writer already sent the reset. Waits up to `wait` for the outcome.
+    ///
+    /// The first caller claims the reset and tries to stop the writer. It allows up to
+    /// [`LOCK_WAIT`] for the writer's lock. It then uses `spawn` to start a thread that writes
+    /// [`CANCEL`] and the reset to the stream opened by `out`. If the thread can't start, another
+    /// caller can retry.
+    ///
+    /// Callers poll the separate reset record every few milliseconds until they have a result or
+    /// reach their deadline. None holds the writer's lock while waiting.
     pub(crate) fn reset_directly(&self, wait: Duration, out: Open, spawn: Spawn<'_>) -> Direct {
         let until = Instant::now() + wait;
         let mut out = Some(out);
@@ -762,7 +762,7 @@ fn write_all(shared: &Weak<Shared>, mut out: impl Write) {
                 std::mem::take(&mut state.wakers)
             }
         };
-        // (Woken with the state let go, as a task's waker may take locks of its executor's.)
+        // Release the state lock before waking tasks. Wakers may acquire executor locks.
         shared.changed.notify_all();
         wakers.into_iter().for_each(Waker::wake);
         if failed {
@@ -781,8 +781,8 @@ pub(crate) fn on_writer_thread() -> bool {
     ON_WRITER.with(std::cell::Cell::get)
 }
 
-/// Writes `bytes` to `out` a chunk at a time, and stops between chunks once an end that couldn't
-/// count on the writer took over, so the reset it writes follows no more of the packet.
+/// Writes `bytes` to `out` in chunks. Stops between chunks on takeover so the rest of the packet
+/// won't follow the direct reset.
 fn write_chunks(shared: &Shared, out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     for chunk in bytes.chunks(CHUNK) {
         out.write_all(chunk)?;
@@ -847,8 +847,8 @@ pub(crate) mod tests {
         )
     }
 
-    /// A terminal for tests, which keeps what it takes and takes nothing while it is held. A write
-    /// waits meanwhile, as one to a terminal that doesn't read does.
+    /// A test terminal that records output. While paused it blocks writes like a terminal that
+    /// has stopped reading.
     #[derive(Clone, Default)]
     pub(crate) struct Gate {
         taken: Arc<Mutex<Vec<u8>>>,
@@ -1074,9 +1074,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// Ends that give the terminal back at once share one reset, which one of them queued. Until
-    /// the writer wrote it the terminal isn't given back, and an end that can't wait writes the
-    /// reset itself. Once it was written, that end has nothing to do.
+    /// Concurrent shutdowns queue just one reset. The terminal isn't restored until the writer
+    /// writes it. A caller that can't wait can write the reset directly unless the writer has
+    /// already sent it.
     #[test]
     fn the_terminal_is_given_back_once_the_reset_is_written() {
         let gate = Gate::default();
@@ -1147,8 +1147,8 @@ pub(crate) mod tests {
         assert!(refused.is_err());
     }
 
-    /// A writer that dies on the reset never counts it as written, also when the terminal is given
-    /// back again with nothing after it, and the reset is left for an end that writes it itself.
+    /// If the writer dies during the reset, even closing again with an empty tail mustn't count
+    /// the reset as written. A direct reset is still needed.
     #[test]
     fn a_second_close_after_the_writer_died_on_the_reset_isnt_written() {
         let writer = Writer::spawn(Breaks, b"[reset]".to_vec()).unwrap();
@@ -1185,15 +1185,15 @@ pub(crate) mod tests {
         gate.hold(false);
     }
 
-    /// The writer's reset and the one written without it go through each of their states. The
-    /// writer's goes from open to closing, then to reset when the writer wrote it, or to failed when
-    /// the writer dies, which never turns into written. The direct one goes from not started to in
-    /// flight, then to written, or to failed when the terminal refuses it, or back to not started
-    /// when its thread doesn't start, so a later call tries again. While it's in flight, others
-    /// wait for it, and then all get what it came to.
+    /// Check both reset state machines. The writer goes from open to closing and then to reset
+    /// after a successful write. If the writer dies, the reset fails and can never count as
+    /// written.
+    ///
+    /// A direct reset goes from not started to in flight and then to written or failed. If the
+    /// thread can't start, the state reverts to not started for a later retry. Concurrent callers
+    /// wait for the same result.
     #[test]
     fn the_resets_go_through_each_of_their_states() {
-        // Open, closing, reset.
         let gate = Gate::default();
         let writer = Writer::spawn(gate.clone(), b"[reset]".to_vec()).unwrap();
         writer.send(b"[open]".to_vec()).unwrap();
@@ -1208,14 +1208,14 @@ pub(crate) mod tests {
         assert_eq!(reset_to(&writer, &Gate::default(), LONG), Direct::Unneeded);
         assert_eq!(String::from_utf8(gate.taken()).unwrap(), "[open][reset]");
 
-        // Closing, failed, also when given back again.
+        // A second close can't undo the failure.
         let dies = Writer::spawn(Breaks, b"[reset]".to_vec()).unwrap();
         let (ticket, _) = dies.close(b"");
         assert_eq!(dies.wait(ticket, LONG), Finish::Failed);
         let (again, _) = dies.close(b"[tail]");
         assert_eq!(dies.wait(again, SHORT), Finish::Failed);
 
-        // Not started, in flight, not started again when its thread doesn't start.
+        // A failed spawn leaves the reset available for retry.
         let direct = Gate::default();
         let refused = {
             let direct = direct.clone();
@@ -1226,7 +1226,7 @@ pub(crate) mod tests {
         assert_eq!(refused, Direct::Failed);
         assert_eq!(direct.taken(), b"");
 
-        // Not started, in flight, written, with two at once and one more that gives up waiting.
+        // Two callers wait for the same write. A third times out.
         direct.hold(true);
         let closers: Vec<_> = (0..2)
             .map(|_| {
@@ -1245,11 +1245,10 @@ pub(crate) mod tests {
             assert_eq!(closer.join().unwrap(), Direct::Written);
         }
         assert_eq!(direct.taken(), b"\x18\x1b\\[reset]");
-        // Written stays so, with nothing more written.
         assert_eq!(reset_to(&dies, &direct, LONG), Direct::Written);
         assert_eq!(direct.taken(), b"\x18\x1b\\[reset]");
 
-        // In flight, failed, when the terminal refuses it, and no other try.
+        // Unlike a failed spawn, a write error rules out a retry.
         let refusing = Writer::spawn(Breaks, b"[reset]".to_vec()).unwrap();
         let (ticket, _) = refusing.close(b"");
         assert_eq!(refusing.wait(ticket, LONG), Finish::Failed);
@@ -1262,8 +1261,8 @@ pub(crate) mod tests {
         assert_eq!(unused.taken(), b"");
     }
 
-    /// A reset whose thread didn't start while something else held the writer's lock is left for
-    /// the next end, which writes it.
+    /// If the reset thread can't start while another thread holds the writer's lock, the next
+    /// caller can still write the reset.
     #[test]
     fn a_reset_whose_thread_didnt_start_while_the_lock_was_held_is_tried_again() {
         let writer = Writer::spawn(io::sink(), b"[reset]".to_vec()).unwrap();
@@ -1295,8 +1294,8 @@ pub(crate) mod tests {
         assert_eq!(direct.taken(), b"\x18\x1b\\[reset]");
     }
 
-    /// A thread writing the reset that breaks leaves it failed, which those waiting learn at once,
-    /// not at their deadline.
+    /// If the reset thread panics, waiters learn of the failure without waiting for their
+    /// deadlines.
     #[test]
     fn a_reset_whose_thread_breaks_counts_as_failed() {
         let writer = Writer::spawn(io::sink(), b"[reset]".to_vec()).unwrap();

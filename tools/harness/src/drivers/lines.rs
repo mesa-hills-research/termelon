@@ -106,7 +106,7 @@ impl Helper {
 ///
 /// # Errors
 ///
-/// For a drag, a move or a tilt of the wheel, which the helpers don't make.
+/// For a drag, a move, or a tilt of the wheel, which the helpers don't make.
 pub fn mouse_request(mouse: Mouse) -> Result<Json, Error> {
     let button = |button| match button {
         MouseButton::Left => "left",

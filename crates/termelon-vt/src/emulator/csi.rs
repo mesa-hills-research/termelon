@@ -236,7 +236,7 @@ impl Emulator {
         true
     }
 
-    /// XTWINOPS: the size report and the title stack.
+    /// Handles XTWINOPS size reports and title stack operations.
     fn window_op(&mut self, params: &Params) -> bool {
         match (params.get(0), params.get(1)) {
             (18, _) if params.len() == 1 => {
@@ -366,7 +366,7 @@ impl Emulator {
         true
     }
 
-    /// DECRQM, answered with 0 for a mode the profile lacks, 1 for set and 2 for reset. The
+    /// DECRQM, answered with 0 for a mode the profile lacks, 1 for set, and 2 for reset. The
     /// emulator models no ANSI modes, so those are all 0.
     fn decrqm(&mut self, mode: u16, private: bool) {
         if !self.profile.decrqm {
@@ -504,7 +504,7 @@ fn byte(value: u16) -> Option<u8> {
     u8::try_from(value).ok()
 }
 
-/// `38;5;n` or `38;2;r;g;b`: the colour and how many groups after the 38 it used.
+/// Parses `38;5;n` or `38;2;r;g;b` and returns the colour and number of groups used after 38.
 fn extended_color_semicolon(rest: &[&[u16]]) -> (Option<Color>, usize) {
     let value = |i: usize| rest.get(i).map(|group| group[0]);
     match value(0) {
@@ -524,7 +524,7 @@ fn extended_color_semicolon(rest: &[&[u16]]) -> (Option<Color>, usize) {
     }
 }
 
-/// `38:5:n`, `38:2:r:g:b` or `38:2:space:r:g:b`, given what follows the 38.
+/// `38:5:n`, `38:2:r:g:b`, or `38:2:space:r:g:b`, given what follows the 38.
 fn extended_color_colon(sub: &[u16]) -> Option<Color> {
     match sub {
         [5, n] => byte(*n).map(Color::Indexed),

@@ -4,8 +4,7 @@ use crate::buffer::named_color;
 use crate::caps::ColorDepth;
 use crate::style::Color;
 
-/// xterm's default palette for the sixteen named colours, which the nearest of 16 is measured
-/// against.
+/// xterm's default palette for matching RGB values to the nearest of 16 named colours.
 const PALETTE16: [(u8, u8, u8); 16] = [
     (0x00, 0x00, 0x00),
     (0xcd, 0x00, 0x00),
@@ -28,11 +27,12 @@ const PALETTE16: [(u8, u8, u8); 16] = [
 /// The levels of each channel in xterm's 6 by 6 by 6 colour cube, entries 16 to 231.
 const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
-/// `color` as a terminal of `depth` can show it.
+/// Maps `color` to a colour the terminal can display at `depth`.
 ///
-/// True colour keeps everything. 256 colours turn RGB into the nearest entry of xterm's cube and
-/// grey ramp, leaving out the first 16, which follow the user's palette. 16 colours turn every
-/// colour into the nearest named one. No colour turns everything into the default.
+/// True colour preserves the input. In 256-colour mode, RGB values map to the nearest entry in
+/// xterm's colour cube or grey ramp. The first 16 entries depend on the user's palette, so
+/// they're excluded. In 16-colour mode, colours map to the nearest named colour. With colour
+/// disabled, every colour maps to the default.
 pub(crate) fn lower(color: Color, depth: ColorDepth) -> Color {
     match (depth, color) {
         (ColorDepth::None, _) => Color::Reset,
@@ -92,7 +92,7 @@ pub(crate) fn indexed_rgb(n: u8) -> (u8, u8, u8) {
     }
 }
 
-/// The distance between two colours, weighted for how the eye sees red, green and blue ("redmean").
+/// The distance between two colours, weighted for how the eye sees red, green, and blue ("redmean").
 pub(crate) fn distance(a: (u8, u8, u8), b: (u8, u8, u8)) -> u32 {
     let (r1, g1, b1) = (u32::from(a.0), u32::from(a.1), u32::from(a.2));
     let (r2, g2, b2) = (u32::from(b.0), u32::from(b.1), u32::from(b.2));
@@ -118,10 +118,9 @@ pub(crate) fn nearest_256(r: u8, g: u8, b: u8) -> u8 {
     best
 }
 
-/// The ANSI number, 0 to 15, of the named colour nearest the colour. A clearly coloured colour
-/// takes the nearest of the twelve coloured entries and a greyish one the nearest of the four
-/// greys, since the palette's few entries sit far apart and a saturated green can otherwise lie
-/// nearer grey than any green.
+/// Returns the ANSI number (0 to 15) of the nearest named colour. Match bright, saturated colours
+/// against the twelve non-grey entries and everything else against the four greys. With so few
+/// entries, a saturated green might otherwise be closer to grey than to either green.
 pub(crate) fn nearest_16(r: u8, g: u8, b: u8) -> u8 {
     let (high, low) = (r.max(g).max(b), r.min(g).min(b));
     // (Saturation over 0.35, and bright enough for its hue to show.)

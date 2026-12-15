@@ -1,13 +1,13 @@
-//! Starts real terminals with the probe, drives them and reads back what they show.
+//! Runs the probe in real terminals and reads back their screens.
 //!
-//! Each terminal has a [`Driver`]: it starts the terminal at a size with a command and a clean
-//! environment, sends raw bytes, synthetic keys and, where it can, mouse events, reads the screen
-//! back, takes a screenshot where there's a display, and stops it. [`Driver::wait_for`] polls the readback every 100 ms until a
-//! marker shows, so nothing waits a fixed time.
+//! Each [`Driver`] starts a terminal with the requested size, command, and clean environment. It
+//! sends raw bytes and can simulate keystrokes or mouse events where supported. The driver reads
+//! back the screen, takes a screenshot if a display is available, and stops the terminal.
+//! [`Driver::wait_for`] normally polls every 100 ms for a marker instead of waiting a fixed time.
 //!
-//! A readback becomes a `termelon-vt` screen, so [`compare()`] can hold it against the screen
-//! `termelon-vt` computes for the bytes the program wrote. Text and colours count, and attributes
-//! and the cursor count where the terminal reports them.
+//! [`compare()`] compares the readback with the screen `termelon-vt` computes from the program's
+//! output bytes. It checks text and any colours, attributes, and cursor information the terminal
+//! reports.
 //!
 //! | Terminal | Started with | Keys | Read back with |
 //! |---|---|---|---|
@@ -22,7 +22,8 @@
 //! | Konsole | `--separate --nofork`, under X | xdotool, bytes with D-Bus `sendText` | D-Bus `getAllDisplayedText` |
 //! | foot | `--window-size-chars`, under Wayland | wtype | `pipe-visible` on a key binding |
 //! | Ghostty | the app's binary with flags, on macOS | System Events | `write_screen_file:copy` on a key binding |
-//! | Windows Terminal | `--size`, with settings of the harness's | `SendInput`, bytes with `WriteConsoleInputW` | the `exportBuffer` action on a key binding |
+//! | Linux console | `openvt` on a virtual console | none | text from `/dev/vcsuN` and cursor from `/dev/vcsaN` |
+//! | Windows Terminal | `--size` and the harness's settings | `SendInput`, bytes with `WriteConsoleInputW` | the `exportBuffer` action on a key binding |
 //! | conhost | `CREATE_NEW_CONSOLE`, sized by `harness-console` | `WriteConsoleInputW` | `ReadConsoleOutputW` through `AttachConsole` |
 
 pub mod compare;

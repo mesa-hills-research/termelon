@@ -80,8 +80,10 @@ unimplemented = "deny"                    # same
 exit = "deny"                             # a library never ends the process
 mem_forget = "deny"                       # restore guards must run
 infinite_loop = "deny"                    # loops end on close, error or timeout
-# Considered and left off
-# indexing_slicing, since the buffer indexes rows it has already bounds-checked, and property tests and fuzzing look for panics
-# arithmetic_side_effects, too noisy for coordinate math, which goes through saturating helpers instead
-# std_instead_of_core, since the crate needs std for threads and the terminal, so no_std buys nothing
-# missing_inline_in_public_items, since rustc inlines small functions across crates without it
+# Reasons for leaving these lints disabled:
+# - indexing_slicing. The buffer checks bounds before indexing rows. Property tests and fuzzing
+#   check for panics.
+# - arithmetic_side_effects. The lint flags too much coordinate arithmetic. Use saturating helpers
+#   for coordinates instead.
+# - std_instead_of_core. Threads and terminal access require std.
+# - missing_inline_in_public_items. rustc already inlines small functions across crates.

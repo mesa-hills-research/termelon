@@ -1,10 +1,11 @@
 //! The Linux console, on a virtual console of its own, read back from `/dev/vcsu` and `/dev/vcsa`.
 //!
-//! The program runs on the console with `openvt`, as the user who runs the harness, and the
-//! console's text comes from `/dev/vcsuN`, a code point per cell, with the cursor from the header
-//! of `/dev/vcsaN`. Opening a console and reading those devices takes root, through `sudo -n`.
-//! The readback is text only, and nothing presses keys, since the kernel no longer lets a program
-//! type into a terminal (`dev.tty.legacy_tiocsti` is off).
+//! `openvt` runs the program as the user running the harness. Opening a console and reading the
+//! screen devices require root through `sudo -n`. `/dev/vcsuN` gives one code point per cell. The
+//! header of `/dev/vcsaN` gives the cursor position. The readback has no styles.
+//!
+//! The driver doesn't simulate key presses because `dev.tty.legacy_tiocsti` is off and the kernel
+//! blocks simulated terminal input.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -128,8 +129,8 @@ pub fn start_command(
     args
 }
 
-/// Rebuilds the console from `/dev/vcsu`, a little-endian code point per cell, and the header of
-/// `/dev/vcsa`: its rows, its columns, and the cursor's column and row.
+/// Reads one little-endian code point per cell from `/dev/vcsu`. The `/dev/vcsa` header supplies
+/// the row count, column count, and cursor position.
 ///
 /// # Errors
 ///
@@ -263,8 +264,8 @@ mod tests {
 
     #[test]
     fn a_console_reads_back() {
-        // Two rows of four cells, where the second cell of 字 holds U+200B, as the kernel writes
-        // it, and of 幕 0xFFFFFFFF, no character.
+        // Two rows of four cells. The kernel puts U+200B in the second cell of 字. The second cell
+        // of 幕 contains 0xFFFFFFFF (no character).
         let mut cells: Vec<u8> = "ab  é字\u{200b}x幕"
             .chars()
             .flat_map(|c| u32::from(c).to_le_bytes())

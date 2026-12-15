@@ -20,7 +20,7 @@ pub fn marker(scene: &str) -> String {
     format!("probe-done:{scene}")
 }
 
-/// Starts a terminal running `echo`, reads it back and stops it, so a broken runner image is told
+/// Starts a terminal running `echo`, reads it back, and stops it, so a broken runner image is told
 /// apart from a failure of the program under test.
 ///
 /// # Errors
@@ -199,8 +199,8 @@ pub fn report(terminal: &str, version: &str, scene: &str, outcome: &Outcome) -> 
     ])
 }
 
-/// Writes a scene's report, both screens in the styled-text format, an HTML page with the two side
-/// by side, and what the terminal gave as it gave it, into `out`.
+/// Writes the scene report, styled text for both screens, a side-by-side HTML comparison, and the
+/// terminal's raw readback to `out`.
 ///
 /// # Errors
 ///

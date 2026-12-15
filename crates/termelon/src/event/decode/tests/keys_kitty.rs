@@ -139,10 +139,9 @@ fn report_alternate_keys() {
     ]);
 }
 
-/// A shortcut on a layout outside ASCII is named by the key in the same place on a US layout,
-/// which the protocol reports as the base layout key, so Ctrl+C is Ctrl+C on a Cyrillic layout.
-/// The Cyrillic `ф` and `с` sit where `a` and `c` do, and the French `é` on the `2` key. A layout
-/// of ASCII letters keeps its own, so the German Ctrl+Z is Ctrl+Z.
+/// For non-ASCII keys, shortcuts use the US key in the same position. The protocol calls it the
+/// base layout key. Cyrillic `ф` and `с` map to `a` and `c`, so Ctrl+C still works. French `é`
+/// maps to `2`. ASCII letters retain their layout, so German Ctrl+Z stays Ctrl+Z.
 #[test]
 fn shortcuts_on_other_layouts_are_their_us_keys() {
     check_table(&[

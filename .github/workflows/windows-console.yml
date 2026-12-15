@@ -1,11 +1,11 @@
 name: Windows console
 
-# Runs the tests that need a real Windows console, and the pseudoconsole tests, on GitHub's Windows
-# runners, and keeps what they print. The console tests run on Server 2022 and 2025, in the
-# runner's own console, in a conhost window started for them, and in Windows Terminal (the one
-# Server 2025 has, and the portable build on Server 2022). The pseudoconsole tests run with the
-# system's ConPTY and with the one Windows Terminal ships, its conpty.dll and OpenConsole.exe copied
-# beside the test binaries.
+# Runs real console and pseudoconsole tests on GitHub's Windows runners and saves their output.
+# Server 2022 and 2025 each use the runner's console, a separate conhost window, and Windows
+# Terminal. Server 2025 includes Windows Terminal. Server 2022 uses the portable build.
+#
+# Test both the system ConPTY and the one bundled with Windows Terminal. To select the latter,
+# copy conpty.dll and OpenConsole.exe beside the test binaries.
 
 on:
   push:
@@ -24,17 +24,18 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # Windows Terminal 1.25.2733.0, from 2026-10-02, whose ConPTY package is checked against this
-  # SHA-256 before it's used.
+  # Check the SHA-256 of the ConPTY package from Windows Terminal 1.25.2733.0 (2026-10-02) before
+  # use.
   CONPTY_NUPKG: https://github.com/microsoft/terminal/releases/download/v1.25.2733.0/Microsoft.Windows.Console.ConPTY.1.25.260930003.nupkg
   CONPTY_SHA256: 6d6f8b008c655d814c498d8205d4012dcd4d0b6dfc1096461d0a185d1e3caf03
-  # The same release's portable zip, for Server 2022, which has no Windows Terminal of its own.
+  # Server 2022 needs the portable zip from the same release.
   WT_ZIP: https://github.com/microsoft/terminal/releases/download/v1.25.2733.0/Microsoft.WindowsTerminal_1.25.2733.0_x64.zip
   WT_SHA256: bf3ef2012f6c44d8340a4c58125acc9498d19b580f9890dc043cdf831852e796
 
-# Actions are pinned to commits of releases published at least 30 days before they were chosen.
-# Each job starts non-blocking (continue-on-error), as in the terminals workflow, and becomes
-# required after two weeks of green nightly runs.
+# Actions were pinned by commit when their releases were at least 30 days old.
+# As in the terminals workflow,
+# each job starts with continue-on-error. It becomes required after two weeks of passing nightly
+# runs.
 
 jobs:
   console:

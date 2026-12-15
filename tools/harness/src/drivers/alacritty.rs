@@ -1,8 +1,8 @@
 //! Alacritty, under X, read back from the `grid.json` its `--ref-test` mode writes when it closes.
 //!
-//! Alacritty reports its screen only once, as its window closes, so a read ends the program and the
-//! terminal with it, and `wait_for` reads once after the program has had a moment to draw. The
-//! program runs under a shell script that saves its process id in a file, so the driver can end it.
+//! Alacritty reports its screen only when the window closes. A wrapper script saves the program's
+//! process ID so the driver can stop it to trigger a read. This also closes the terminal.
+//! `wait_for` allows time to draw before its single read.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -53,8 +53,8 @@ impl Alacritty {
     }
 }
 
-/// The configuration: the size, no scrollback (so the grid holds the screen alone), and the
-/// default font.
+/// Configures the size and default font. Disables scrollback so the grid contains only the
+/// visible screen.
 pub fn config(cols: u16, rows: u16) -> String {
     format!(
         "[window]\ndimensions = {{ columns = {cols}, lines = {rows} }}\n\n[scrolling]\nhistory = 0\n"
@@ -81,7 +81,7 @@ pub fn start_command(launch: &Launch, dir: &Path, pid_file: &Path) -> Command {
     command
 }
 
-/// The SGR for one of Alacritty's colours, `{"Named": "Red"}`, `{"Indexed": 5}` or
+/// The SGR for one of Alacritty's colours, `{"Named": "Red"}`, `{"Indexed": 5}`, or
 /// `{"Spec": {"r": 1, "g": 2, "b": 3}}`. The default colours write nothing.
 fn color(json: &Json, extended: u8, base: u8, bright: u8) -> Option<String> {
     if let Some(name) = json.get("Named").and_then(Json::as_str) {

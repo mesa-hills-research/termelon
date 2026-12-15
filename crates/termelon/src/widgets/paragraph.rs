@@ -16,11 +16,13 @@ pub struct Wrap {
 
 /// Text in an area, wrapped or cut at its width, aligned, and scrolled.
 ///
-/// The builder and the rendering are ratatui's. Without [`wrap`](Self::wrap), each line takes
-/// one row and is cut at the area's width. With it, lines break between words, as
-/// [`text::wrap`] breaks them. [`scroll`](Self::scroll) skips rows at the top, and without
-/// wrapping, cells at the left of left-aligned lines. The paragraph's style covers the area, and
-/// the text's, lines' and spans' styles go over it in that order on the cells they write.
+/// The builder and rendering follow ratatui. Without [`wrap`](Self::wrap) each line occupies one
+/// row and is clipped to the area's width. With wrapping, lines break between words as in
+/// [`text::wrap`]. [`scroll`](Self::scroll) skips rows at the top. Without wrapping it also skips
+/// cells at the start of left-aligned lines.
+///
+/// The paragraph style covers the entire area. Text, line, and span styles apply in that order to
+/// the cells they write.
 ///
 /// ```
 /// use termelon::buffer::Buffer;
@@ -174,8 +176,8 @@ impl<'a> Paragraph<'a> {
     }
 }
 
-/// Writes the clusters of `row`, pieces of `line`, from column `x` of row `y`, each in the
-/// text's, line's and span's styles.
+/// Writes the clusters of `row` from `line` starting at column `x` of row `y`. Each cluster uses
+/// the text, line, and span styles.
 fn render_row(
     line: &Line<'_>,
     row: &[text::wrap::Piece<'_>],

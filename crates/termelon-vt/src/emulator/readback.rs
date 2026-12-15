@@ -1,4 +1,4 @@
-//! Reading the screen back: text, the styled-text format, and HTML.
+//! Reads the screen as plain text, styled text, or HTML.
 
 use std::fmt::Write as _;
 
@@ -12,8 +12,8 @@ pub(super) const HTML_FG: (u8, u8, u8) = (0xe5, 0xe5, 0xe5);
 pub(super) const HTML_BG: (u8, u8, u8) = (0, 0, 0);
 
 impl Emulator {
-    /// A row's text, with continuation cells left out and trailing spaces trimmed, or `None` past
-    /// the last row.
+    /// Returns the text of row `y` without continuation cells or trailing spaces. Returns `None`
+    /// past the last row.
     pub fn row_text(&self, y: u16) -> Option<String> {
         let row = self.grid().row(y)?;
         let text: String = row.iter().map(Cell::text).collect();

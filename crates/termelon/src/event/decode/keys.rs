@@ -1,4 +1,4 @@
-//! Keys from C0 controls, characters, xterm's CSI and SS3 forms, the `~` codes, modifyOtherKeys and
+//! Decodes C0 controls, characters, xterm CSI and SS3 sequences, `~` codes, modifyOtherKeys, and
 //! the kitty keyboard protocol.
 
 use super::tokenizer::Csi;
@@ -14,9 +14,8 @@ pub(super) fn char_key(ch: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(ch), modifiers)
 }
 
-/// A C0 control or DEL, as crossterm decodes them. LF is Ctrl+J, as in raw mode it can only be
-/// that. DEL is Backspace, and so is `0x08` where `erase` says Backspace sends it, and Ctrl+H
-/// otherwise.
+/// Decodes C0 controls and DEL as crossterm does. In raw mode LF can only be Ctrl+J. DEL is
+/// Backspace. `0x08` is Backspace if `erase` says so and Ctrl+H otherwise.
 pub(super) fn control(byte: u8, erase: u8) -> KeyEvent {
     let ctrl = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
     match byte {
@@ -32,9 +31,9 @@ pub(super) fn control(byte: u8, erase: u8) -> KeyEvent {
     }
 }
 
-/// The modifiers in a modifier parameter, `1 +` the bits for shift 1, alt 2, ctrl 4, super 8,
-/// hyper 16 and meta 32. Caps Lock (64) and Num Lock (128) are left out. A value past 256 isn't a
-/// modifier parameter, so it gives `None`.
+/// Decodes the modifier parameter. Subtract 1 to get the flags for Shift (1), Alt (2), Ctrl (4),
+/// Super (8), Hyper (16), and Meta (32). Ignore Caps Lock (64) and Num Lock (128). Values above
+/// 256 aren't modifier parameters and return `None`.
 pub(super) fn modifiers(param: Option<u32>) -> Option<KeyModifiers> {
     let bits = param.unwrap_or(1).saturating_sub(1);
     if bits > 0xff {
@@ -56,7 +55,7 @@ pub(super) fn modifiers(param: Option<u32>) -> Option<KeyModifiers> {
     Some(modifiers)
 }
 
-/// The kitty protocol's event type, 1 press, 2 repeat and 3 release.
+/// The kitty protocol's event type, 1 press, 2 repeat, and 3 release.
 fn kind(event: Option<u32>) -> KeyEventKind {
     match event {
         Some(2) => KeyEventKind::Repeat,
@@ -188,7 +187,7 @@ fn modify_other_keys(csi: &Csi) -> Option<KeyEvent> {
 }
 
 /// The key a code point names in modifyOtherKeys and the kitty protocol, where Enter, Tab,
-/// Backspace and Esc are their C0 codes.
+/// Backspace, and Esc are their C0 codes.
 fn character_key(code: u32, modifiers: KeyModifiers) -> Option<KeyCode> {
     Some(match code {
         9 if modifiers.contains(KeyModifiers::SHIFT) => KeyCode::BackTab,
@@ -201,10 +200,12 @@ fn character_key(code: u32, modifiers: KeyModifiers) -> Option<KeyCode> {
     })
 }
 
-/// A character key held with Shift is the character it types, the `alternate` the kitty protocol's
-/// flag 4 reports or else the capital of a letter, so Shift+a is `A` with Shift in every encoding.
-/// With Ctrl or Alt held too, a letter stays lowercase, as crossterm gives it, so a program's
-/// Ctrl+C arm takes Ctrl+Shift+C as it does where the terminal sends 0x03 for both.
+/// Returns the character typed with Shift. Uses `alternate` from kitty flag 4 if available or the
+/// uppercase form of a letter otherwise. Shift+a is `A` with Shift in every encoding.
+///
+/// With Ctrl or Alt also held, letters stay lowercase to match crossterm. A Ctrl+C handler can
+/// then match Ctrl+Shift+C even on terminals that distinguish the two instead of sending 0x03 for
+/// both.
 fn shifted(code: KeyCode, modifiers: KeyModifiers, alternate: Option<u32>) -> KeyCode {
     let KeyCode::Char(ch) = code else {
         return code;
@@ -255,9 +256,9 @@ fn kitty(csi: &Csi) -> Option<KeyEvent> {
     Some(KeyEvent::new_with_kind(key, modifiers, kind))
 }
 
-/// The key in the same place on a US layout, which flag 4 reports as the third sub-parameter, for a
-/// key outside ASCII held with Ctrl, Alt or Super. Shortcuts are named by those keys, so Ctrl+C is
-/// Ctrl+C on a Cyrillic layout too.
+/// Returns the US key at the same position for a non-ASCII key pressed with Ctrl, Alt, or Super.
+/// Flag 4 supplies this key in the third sub-parameter. This keeps shortcuts like Ctrl+C working
+/// on Cyrillic layouts.
 fn base_layout_key(csi: &Csi, code: u32, modifiers: KeyModifiers) -> Option<char> {
     let shortcut = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER;
     if code < 0x80 || !modifiers.intersects(shortcut) {

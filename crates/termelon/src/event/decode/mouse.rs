@@ -1,4 +1,4 @@
-//! Mouse reports, in SGR (`CSI < b ; x ; y M`), X10 (`CSI M` and three bytes) and urxvt
+//! Mouse reports, in SGR (`CSI < b ; x ; y M`), X10 (`CSI M` and three bytes), and urxvt
 //! (`CSI b ; x ; y M`) form.
 
 use super::tokenizer::Csi;
@@ -48,9 +48,9 @@ fn coordinate(value: u32) -> u16 {
     u16::try_from(value.saturating_sub(1)).unwrap_or(u16::MAX)
 }
 
-/// The event and modifiers in a report's button value. The low two bits and bits 64 and 128 are
-/// the button, 32 is motion, and 4, 8 and 16 are Shift, Alt and Ctrl. Buttons 8 to 11 (128 and
-/// up) aren't reported.
+/// Decodes the event and modifiers from a mouse report. The two low bits plus bits 64 and 128
+/// identify the button. Bit 32 indicates motion. Bits 4, 8, and 16 indicate Shift, Alt, and Ctrl
+/// respectively. Buttons 8 to 11 (values of 128 or more) aren't reported.
 fn button_kind(value: u32) -> Option<(MouseEventKind, KeyModifiers)> {
     if value > 0xff {
         return None;

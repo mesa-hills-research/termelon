@@ -16,7 +16,7 @@ fn what_arko_depends_on() {
         // LF is Ctrl+J in raw mode, the new-line chord that works in every terminal.
         (b"\n", vec![key(KeyCode::Char('j'), CTRL)]),
         (b"\r", vec![key(KeyCode::Enter, NONE)]),
-        // An ESC prefix is Alt (Alt+Enter, Alt+Backspace, Alt+B, F, D, Q and A).
+        // An ESC prefix indicates Alt (Alt+Enter, Alt+Backspace, and Alt with B, F, D, Q, or A).
         (b"\x1b\r", vec![key(KeyCode::Enter, ALT)]),
         (b"\x1b\x7f", vec![key(KeyCode::Backspace, ALT)]),
         (b"\x1bb", vec![key(KeyCode::Char('b'), ALT)]),
@@ -99,8 +99,8 @@ fn releases_arrive_for_the_program_to_skip() {
     assert_eq!(out, [key(KeyCode::Enter, NONE), release(KeyCode::Enter)]);
 }
 
-/// Windows reports modifier and lock keys pressed alone, which crossterm drops, and so does the
-/// decoder unless every key is asked for.
+/// Windows reports standalone modifier and lock keys. Like crossterm, the decoder drops them by
+/// default. It keeps them when asked for every key.
 #[test]
 fn windows_keys_alone_are_dropped_as_crossterm_drops_them() {
     let mut decoder = Decoder::new(DecoderOptions::default());

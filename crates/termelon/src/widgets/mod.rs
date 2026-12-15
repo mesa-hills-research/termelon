@@ -1,10 +1,12 @@
-//! Widgets, which draw themselves into an area of a [`Buffer`].
+//! Widgets draw themselves into a region of a [`Buffer`].
 //!
-//! [`Widget`] has ratatui's shape, so a widget written for one ports to the other by changing its
-//! imports. Text is a widget (`&str`, `String`, [`Span`], [`Line`] and [`Text`]), and so are
-//! [`Clear`], [`Block`] and [`Paragraph`]. Each draws only inside its area and the buffer, and
-//! measures text with the buffer's [`WidthProfile`]. [`FeedView`] draws a long, live list and keeps
-//! the reader's place in it.
+//! [`Widget`] has the same interface as in ratatui, so you can port a widget by changing its
+//! imports. Text types implement it (`&str`, `String`, [`Span`], [`Line`], and [`Text`]), as do
+//! [`Clear`], [`Block`], and [`Paragraph`]. [`FeedView`] keeps the reader's place in a long, live
+//! list.
+//!
+//! Each widget draws only within its area and the buffer bounds. It measures text with the
+//! buffer's [`WidthProfile`].
 //!
 //! ```
 //! use termelon::buffer::Buffer;
@@ -113,34 +115,34 @@ impl Widget for &Span<'_> {
     }
 }
 
-/// Writes the line on the area's first row, which takes the line's style, placed by its alignment.
-/// A line too long for the area loses its end, or for a centred or right-aligned line, its ends or
-/// its start.
+/// Applies the line's style to the first row and draws the line with its own alignment. If the
+/// line is too long, left alignment clips the end and right alignment clips the start. Centring
+/// clips both ends.
 impl Widget for Line<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         (&self).render(area, buf);
     }
 }
 
-/// Writes the line on the area's first row, which takes the line's style, placed by its alignment.
-/// A line too long for the area loses its end, or for a centred or right-aligned line, its ends or
-/// its start.
+/// Applies the line's style to the first row and draws the line with its own alignment. If the
+/// line is too long, left alignment clips the end and right alignment clips the start. Centring
+/// clips both ends.
 impl Widget for &Line<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         render_line(self, area, buf, self.alignment);
     }
 }
 
-/// Writes a line on each row of the area from the top, the whole area taking the text's style.
-/// Lines below the area are left out, and each is cut at the area's width as a [`Line`] is.
+/// Applies the text's style to the whole area. Draws one line per row from the top until the area
+/// is full. Each [`Line`] is clipped to the width of the area.
 impl Widget for Text<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         (&self).render(area, buf);
     }
 }
 
-/// Writes a line on each row of the area from the top, the whole area taking the text's style.
-/// Lines below the area are left out, and each is cut at the area's width as a [`Line`] is.
+/// Applies the text's style to the whole area. Draws one line per row from the top until the area
+/// is full. Each [`Line`] is clipped to the width of the area.
 impl Widget for &Text<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let area = area.intersection(buf.area());
@@ -160,7 +162,7 @@ impl<W: Widget> Widget for Option<W> {
     }
 }
 
-/// The cells `line` takes under `profile`.
+/// Returns the width of `line` in cells under `profile`.
 fn line_width(line: &Line<'_>, profile: WidthProfile) -> usize {
     line.spans
         .iter()
@@ -168,12 +170,12 @@ fn line_width(line: &Line<'_>, profile: WidthProfile) -> usize {
         .sum()
 }
 
-/// A `usize` count of cells as a `u16`, at most `u16::MAX`.
+/// Converts a cell count to `u16`, capping it at `u16::MAX`.
 fn cells(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }
 
-/// `area` with its first `n` columns taken off.
+/// Removes the first `n` columns from `area`.
 fn indent(area: Rect, n: usize) -> Rect {
     let n = cells(n);
     Rect {
@@ -186,10 +188,10 @@ fn indent(area: Rect, n: usize) -> Rect {
 /// Writes `line` on the first row of `area`, placed as `alignment` says, as ratatui's line widget
 /// does.
 ///
-/// The whole row takes the line's style, unless the line takes no cells. A line that fits is
-/// indented to its place. One that doesn't is cut, from the right for the left alignment, from
-/// the left for the right, and from both sides for the centre, and a wide character that the cut
-/// crosses on the left leaves its cells blank.
+/// Applies the line's style to the entire row unless the line occupies no cells. Indents the line
+/// to match its alignment if it fits. Otherwise it clips the right end for left alignment, the
+/// left end for right alignment, or both ends for centred text. A cut through a wide character on
+/// the left leaves its cells blank.
 fn render_line(line: &Line<'_>, area: Rect, buf: &mut Buffer, alignment: Option<Alignment>) {
     let area = area.intersection(buf.area());
     if area.is_empty() {

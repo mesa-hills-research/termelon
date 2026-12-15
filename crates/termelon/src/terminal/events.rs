@@ -1,4 +1,4 @@
-//! [`Events`], the program's end of the queue the reader thread fills.
+//! [`Events`] lets the program read the queue filled by the reader thread.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -10,17 +10,19 @@ use super::{Error, Result};
 use crate::event::Event;
 use crate::sys::{Next, Shared};
 
-/// What the terminal reports, in order, from [`Terminal::events`](super::Terminal::events).
+/// An ordered stream of events from [`Terminal::events`](super::Terminal::events). Clones share
+/// one queue. Each event goes to one reader.
 ///
-/// Events read together come out together, so after [`next`](Self::next) gives one,
-/// [`batch`](Self::batch) gives those that came with it. The events end when the terminal closes,
-/// the terminal stops taking output, or the [`Terminal`](super::Terminal) closes, and then
-/// [`next_timeout`](Self::next_timeout) and [`next`](Self::next) give [`Error::Closed`] once none is
-/// left. Clones share one queue, and each event goes to one of them.
+/// The queue delivers events from a single read together. After [`next`](Self::next) returns one,
+/// [`batch`](Self::batch) returns the others that arrived with it.
+///
+/// The stream ends if the terminal closes or stops accepting output, or if the program closes the
+/// [`Terminal`](super::Terminal). Once the queue drains, [`next_timeout`](Self::next_timeout) and
+/// [`next`](Self::next) return [`Error::Closed`].
 #[derive(Debug, Clone)]
 pub struct Events {
     shared: Arc<Shared>,
-    /// A failure was given to the stream, which then ends.
+    /// Whether the stream reported a failure. It ends after the first failure.
     #[cfg(feature = "stream")]
     failure_given: bool,
 }
@@ -34,7 +36,7 @@ impl Events {
         }
     }
 
-    /// The next event, waiting at most `timeout` for one. `None` when none came in time.
+    /// Waits up to `timeout` for the next event. Returns `None` on timeout.
     ///
     /// # Errors
     ///
@@ -49,20 +51,19 @@ impl Events {
         }
     }
 
-    /// The next event already queued, without waiting.
+    /// Returns the next queued event without waiting.
     pub fn try_next(&mut self) -> Option<Event> {
         self.shared.events.try_next()
     }
 
-    /// Every event already queued, without waiting.
+    /// Returns all queued events without waiting.
     pub fn batch(&mut self) -> Vec<Event> {
         self.shared.events.batch()
     }
 
-    /// The next event, as a future that works on any executor, `tokio::select!` included.
+    /// Returns a future for the next event. It works on any executor and in `tokio::select!`.
     ///
-    /// Every task waiting on it is woken when an event comes, not only the first, so no event
-    /// waits for something else to wake its task.
+    /// Each event wakes all waiting tasks so none has to wait for another wakeup.
     #[expect(
         clippy::should_implement_trait,
         reason = "an async `next`, as streams have, which `Iterator::next` can't be"
@@ -100,8 +101,8 @@ impl Future for NextEvent<'_> {
     }
 }
 
-/// The events as a stream, which ends once the events end, after giving a failure to read the
-/// terminal once.
+/// Delivers events as a stream until the queue ends. A terminal read failure is reported once
+/// before the stream ends.
 #[cfg(feature = "stream")]
 impl futures_core::Stream for Events {
     type Item = Result<Event>;

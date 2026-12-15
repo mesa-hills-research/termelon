@@ -133,8 +133,9 @@ fn true_top(feed: &Feed<u64>, frame: &Placement, world: &World) -> i64 {
     i64::try_from(world.top_of(key_of(feed, first))).unwrap() - first.y
 }
 
-/// The frame's items are the world's that have rows, in order, at their true heights, each
-/// under the one before, and they cover the viewport or end with the feed.
+/// Checks that the frame contains the world's nonempty items in order at their true heights. Each
+/// item starts immediately below the previous one. Together they fill the viewport or reach the
+/// end of the feed.
 fn assert_exact(feed: &Feed<u64>, frame: &Placement, world: &World, viewport: u32) {
     let v = i64::from(viewport);
     if frame.items.is_empty() {
@@ -232,13 +233,12 @@ fn edit_elsewhere(
     hint: &mut dyn FnMut(u32) -> u32,
 ) {
     match rng.below(9) {
-        // An item comes at the end.
         0 | 1 => {
             let height = rng.height();
             let hint = hint(height);
             world.push(feed, height, hint);
         }
-        // One comes somewhere else, before or after the reader.
+        // Insertion can be either above or below the reader.
         2 => {
             let at = rng.index(world.order.len());
             let height = rng.height();
@@ -298,7 +298,6 @@ fn nothing_that_changes_elsewhere_moves_the_readers_row() {
         };
         let (mut feed, mut world) = build(n, &mut rng, &mut hint);
         feed.layout(viewport, &mut world);
-        // The reader scrolls up to somewhere in the feed.
         feed.scroll_by(-(1 + i64::try_from(rng.below(world.total() / 2)).unwrap()));
         let frame = feed.layout(viewport, &mut world);
         assert!(!frame.following);
@@ -318,7 +317,7 @@ fn nothing_that_changes_elsewhere_moves_the_readers_row() {
     }
 }
 
-/// A frame as keys, rows and heights, its gap, whether it follows, and its outcome.
+/// A frame as keys, rows, and heights, its gap, whether it follows, and its outcome.
 type Seen = (Vec<(u64, i64, u32)>, u32, bool, Outcome);
 
 #[test]
@@ -364,8 +363,8 @@ fn hints_never_decide_what_is_on_screen() {
     }
 }
 
-/// Every item on screen in both frames is at or above its row in the first, but an item whose
-/// row at the top went with its last rows, which has no row to keep.
+/// Each item visible in both frames stays at or above its original row unless the item lost its
+/// last rows and the row at the top disappeared with them. Then there's no row to keep in place.
 fn assert_nothing_moved_down(feed: &Feed<u64>, before: &Placement, after: &Placement, at: &str) {
     for placed in &after.items {
         if let Some(was) = before.items.iter().find(|was| was.item == placed.item)
@@ -395,23 +394,22 @@ fn following_never_moves_a_row_down_with_a_gap_limit() {
         for step in 0..1000 {
             let last = *world.order.last().unwrap();
             match rng.below(6) {
-                // The last item grows, as a reply does while it streams.
+                // A streaming reply gets longer.
                 0..=2 => {
                     *world.heights.get_mut(&last).unwrap() += 1 + rng.small(3);
                     feed.changed(world.id(last), Change::Appended);
                 }
-                // It gets shorter, as text does when its markup closes.
+                // Closing a markup tag can shorten a reply.
                 3 => {
                     let height = world.heights.get_mut(&last).unwrap();
                     *height = height.saturating_sub(1 + rng.small(3));
                     feed.changed(world.id(last), Change::Reflowed);
                 }
-                // An item comes.
                 4 => {
                     let height = 1 + rng.small(6);
                     world.push(&mut feed, height, 0);
                 }
-                // The last one goes, as a status line does.
+                // A status line disappears.
                 _ => {
                     if world.order.len() > 2 {
                         world.remove(&mut feed, world.order.len() - 1);
@@ -561,7 +559,6 @@ fn the_readers_item_going_leaves_them_at_its_neighbour() {
         .find(|key| world.heights[key] > 0)
         .unwrap();
     assert_eq!(key_of(&feed, &frame.items[0]), *first_shown);
-    // The next frame says nothing more.
     assert_eq!(feed.layout(20, &mut world).outcome, Outcome::Kept);
 }
 
@@ -930,8 +927,8 @@ fn following_again_in_place_goes_to_the_end_when_it_is_out_of_sight() {
         true_top(&feed, &frame, &world),
         i64::try_from(world.total()).unwrap() - 20
     );
-    // With more blank rows below the end than the limit, the rows stay where they are, and the
-    // reader stays there rather than follow, which would bring the end down.
+    // If the gap exceeds the limit, the reader and the rows stay in place. Following would move
+    // the end down.
     let top = frame.items[0];
     feed.place(top.item, rows_above(top.y), 0);
     for _ in 0..2 {
@@ -953,8 +950,8 @@ fn following_again_in_place_goes_to_the_end_when_it_is_out_of_sight() {
     assert_eq!((frame.items[0], frame.gap), (held.items[0], 2));
 }
 
-/// A feed of 20 rows on screen whose end is `gap` rows above the last row, reached `way`, with a
-/// gap limit of `limit`. A fold of 20 rows near the end gets shorter.
+/// Builds a feed with 20 rows on screen and a gap limit of `limit`. A 20-row fold near the end
+/// shrinks. `way` selects how the reader ends up with `gap` blank rows.
 fn blank_rows_below_the_end(limit: u32, gap: u32, way: &str) -> (Feed<u64>, World) {
     let mut world = World::default();
     let mut feed = Feed::new();
@@ -1159,7 +1156,6 @@ fn a_scroll_down_never_moves_a_row_down() {
                     continue;
                 }
                 3 => feed.scroll_by(-1 - rng.signed(8)),
-                // The end gets shorter or longer.
                 4 | 5 => {
                     let last = *world.order.last().unwrap();
                     let height = world.heights[&last];
@@ -1427,8 +1423,8 @@ fn any_session_lays_out_exactly() {
     }
 }
 
-/// Items of one-row lines, each line with an id that is its row's mark, so a mark names its
-/// line wherever lines come or go.
+/// Each line takes one row. Its ID serves as the mark so the mark still identifies the same line
+/// after insertions or removals.
 #[derive(Default)]
 struct Lines {
     lines: HashMap<u64, Vec<u64>>,
@@ -1548,7 +1544,7 @@ fn a_taller_viewport_while_following_gives_back_what_shorter_ones_took() {
             );
         }
     }
-    // The rows of a feed whose item is taller than the viewport, which goes to none and back.
+    // Shrink the viewport to zero and restore it with items taller than the viewport.
     let mut world = World::default();
     let mut feed = Feed::new();
     feed.set_gap_limit(3);
@@ -1567,7 +1563,7 @@ fn a_taller_viewport_while_following_gives_back_what_shorter_ones_took() {
 
 #[test]
 fn a_shorter_viewport_and_the_same_taller_one_put_every_line_back() {
-    // With 0, 1, 2, 3 and 6 blank rows below the end, fewer and more than a panel of 4 rows.
+    // With 0, 1, 2, 3, and 6 blank rows below the end, fewer and more than a panel of 4 rows.
     for gap in [0, 1, 2, 3, 6] {
         let mut world = World::default();
         let mut feed = Feed::new();
@@ -1615,7 +1611,7 @@ fn what_a_taller_viewport_gives_back_counts_from_where_the_reader_chose_to_follo
         let moved = true_top(&feed, &after, &world) - true_top(&feed, &before, &world);
         (after.gap, moved)
     };
-    // End, a click and a new width leave the count, and every line comes back to its row.
+    // End, a click, and a new width leave the count, and every line comes back to its row.
     assert_eq!(round_trip(&|feed, _| feed.follow()), (0, 0));
     assert_eq!(
         round_trip(&|feed, world| {
@@ -1644,8 +1640,8 @@ fn what_a_taller_viewport_gives_back_counts_from_where_the_reader_chose_to_follo
         }),
         (4, 4)
     );
-    // The panel closes while a press holds the view, which gives back the rows with nothing on
-    // screen moving, and the release follows from there.
+    // The panel closes during a press. The view regains the rows without moving anything on
+    // screen and starts following from there on release.
     let (mut feed, mut world) = rows_of_one(100, 20);
     feed.set_gap_limit(u32::MAX);
     feed.layout(16, &mut world);
@@ -1768,8 +1764,9 @@ fn going_to_the_start_stops_following_exactly_where_it_moves_a_line() {
     assert!(!frame.following);
 }
 
-/// A feed of 40 items of a line, one of `tall` lines, and `after` items of a line, following
-/// with a gap limit of 3, in a viewport of `viewport` rows. Gives the tall item's key and id.
+/// Builds a feed with 40 single-line items, one item of `tall` lines, and `after` more single-line
+/// items. The viewport has `viewport` rows and the reader follows with a gap limit of 3. Returns
+/// the tall item's key and ID.
 fn tall_feed(tall: u32, after: usize, viewport: u32) -> (Feed<u64>, Lines, u64, ItemId, Placement) {
     let mut lines = Lines::default();
     let mut feed = Feed::new();

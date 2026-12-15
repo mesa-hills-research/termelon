@@ -1,6 +1,6 @@
-//! The xterm.js and VTE drivers against the real engines, where this machine has them: xterm.js
-//! once `npm ci` has run in `tools/harness/xtermjs`, and VTE with Python's GObject bindings and a
-//! display. Each test passes without running otherwise.
+//! Tests the drivers against real xterm.js and VTE engines. Run `npm ci` in
+//! `tools/harness/xtermjs` for xterm.js. VTE needs Python's GObject bindings and a display. Each
+//! test passes without running if its prerequisites are missing.
 
 use std::path::Path;
 use std::time::{Duration, Instant};

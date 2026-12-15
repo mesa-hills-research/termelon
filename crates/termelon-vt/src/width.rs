@@ -9,24 +9,25 @@ use crate::ambiguous::is_ambiguous;
 /// The widest cluster the emulator places when it adds up its scalars' widths.
 const MAX_SUMMED: usize = 7;
 
-/// The rules a terminal measures grapheme clusters by. Terminals disagree in more than one way, so
-/// these are separate switches rather than a terminal's name.
+/// A terminal's rules for measuring grapheme clusters. Separate switches account for independent
+/// differences between terminals.
 ///
-/// A scalar's width is unicode-width's, with two changes terminals make. U+FF9E and U+FF9F, the
-/// halfwidth katakana sound marks, take one cell. With `ambiguous_wide`, every scalar whose
-/// `East_Asian_Width` is `A` (letters such as é, ß, Greek and Cyrillic included) takes two cells
-/// unless it has no width at all, as xterm's `-cjk_width` and VTE's ambiguous width setting do.
+/// Scalar widths follow unicode-width with two exceptions. The halfwidth katakana sound marks
+/// U+FF9E and U+FF9F take one cell each. With `ambiguous_wide`, nonzero-width characters with
+/// `East_Asian_Width` set to `A` take two cells. Examples include é, ß, and letters in the Greek
+/// and Cyrillic alphabets. This matches xterm's `-cjk_width` and VTE's ambiguous width setting.
 ///
 /// A cluster made only of zero-width scalars (a lone combining mark) has width 0, and the emulator
 /// joins it to the cell before the cursor. Any other cluster is measured as follows.
 ///
-/// - Without `joins_emoji`, the width is the sum of its scalars' widths, at most 7. A family emoji
-///   in a terminal that doesn't join it then takes the cells the terminal really gives it.
-/// - With `joins_emoji`, it's unicode-width's width of the whole cluster, with the sound marks as
-///   one cell each, at least 2 when `ambiguous_wide` widens one of its scalars, and from 1 to 2.
-/// - `vs16_widens` decides whether U+FE0F after a text symbol makes it two cells. Without it, the
-///   selector counts for nothing. With it, a scalar followed by U+FE0F takes the width unicode-width
-///   gives the pair, if that is more.
+/// - Without `joins_emoji`, add the scalar widths up to a maximum of 7 cells. This models
+///   terminals that draw each member of a family emoji separately.
+/// - With `joins_emoji`, use unicode-width's width for the whole cluster clamped to 1 or 2 cells.
+///   Count each sound mark as one cell. If `ambiguous_wide` widens any scalar, the cluster takes
+///   2 cells.
+/// - With `vs16_widens`, a text symbol followed by U+FE0F can take two cells. Use unicode-width's
+///   width for the pair if it's greater than the symbol's width. Otherwise the selector adds no
+///   width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WidthRules {
     /// An emoji ZWJ or skin-tone sequence is one cluster of two cells, not its emoji added up.

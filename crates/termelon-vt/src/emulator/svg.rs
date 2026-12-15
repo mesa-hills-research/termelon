@@ -31,7 +31,7 @@ impl Emulator {
     /// palette, the default colours are light grey on black, and the cursor shows in its shape.
     ///
     /// Each run of text is stretched to the cells it takes, so columns line up in any monospace
-    /// font. Block elements, box drawing and braille are drawn as shapes, so they join up whatever
+    /// font. Block elements, box drawing, and braille are drawn as shapes, so they join up whatever
     /// font the viewer has.
     pub fn to_svg(&self) -> String {
         let (cols, rows) = self.size();
@@ -48,9 +48,9 @@ impl Emulator {
 /// Screens one after another, as an animated SVG that loops, each drawn as
 /// [`Emulator::to_svg`] draws it.
 ///
-/// Each part of the image is written once, with the times it shows, so a recording where little
-/// changes from one screen to the next stays small. Browsers play it, in an `<img>` too, and a
-/// viewer without SMIL animation shows the first screen. The image takes the first screen's size.
+/// Each part of the image appears once in the file with the times when it should be visible.
+/// Recordings stay small if little changes between frames. Browsers play the animation even in an
+/// `<img>`. Viewers without SMIL support show the first screen. That screen sets the image size.
 ///
 /// ```
 /// use std::time::Duration;
@@ -332,10 +332,10 @@ fn mix(a: Rgb, b: Rgb) -> Rgb {
     )
 }
 
-/// Draws the cells of row `y` from column `span.0` to `span.1`, which `cells` lists without their
-/// continuation cells, as pieces that may be drawn in any order. A run with a background is one
-/// piece. One without is a piece for each stretch of text or of shapes, so a spinner beside a
-/// label in its style changes alone.
+/// Draws row `y` over the column range `span.0..span.1`. `cells` omits continuation cells. The
+/// pieces can be drawn in any order. A run with a background forms one piece. Without a
+/// background, each stretch of text or shapes forms a separate piece. This lets a spinner change
+/// without redrawing a label in the same style.
 fn draw_run(
     pieces: &mut Vec<String>,
     y: u16,
@@ -489,11 +489,11 @@ impl TextRun {
 /// A character drawn as a shape rather than from the font.
 #[derive(Clone, Copy)]
 enum Shape {
-    /// A block element, as rectangles in eighths of the cell (left, top, right, bottom).
+    /// A block element as rectangles in eighths of a cell (left, top, right, and bottom).
     Block(&'static [[u8; 4]]),
     /// A shade, the whole cell at this many quarters of the colour.
     Shade(u8),
-    /// A box-drawing line, with arms of [`UP`], [`RIGHT`], [`DOWN`] and [`LEFT`].
+    /// A box-drawing line, with arms of [`UP`], [`RIGHT`], [`DOWN`], and [`LEFT`].
     Line { arms: u8, heavy: bool, round: bool },
     /// A braille pattern, its dots as the bits of U+2800 + n.
     Braille(u8),

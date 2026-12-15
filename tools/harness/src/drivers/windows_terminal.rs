@@ -1,11 +1,12 @@
 //! Windows Terminal, started with `--size` and read back through its `exportBuffer` action.
 //!
-//! The driver writes Windows Terminal's settings with a key for `exportBuffer` and puts back the
-//! ones it found when it's dropped. It opens a new window running `harness-console launch`,
-//! which reports its process id and runs the program. To read the screen it brings the window to
-//! the front, presses that key with `SendInput`, and reads the file the action writes. Keys go
-//! the same way, through Windows Terminal's own encoder, and bytes through a `harness-console`
-//! attached to the tab's console, as characters with no key.
+//! The driver temporarily binds a key to `exportBuffer` in Windows Terminal's settings. Dropping
+//! the driver restores the original settings. A new window runs `harness-console launch` to
+//! report the helper's process ID and start the program.
+//!
+//! To read the screen, bring the window to the foreground, press the bound key with `SendInput`,
+//! and read the exported file. Other keys also use `SendInput` and pass through Windows
+//! Terminal's encoder. An attached `harness-console` sends raw bytes as characters without a key.
 //!
 //! `HARNESS_WINDOWS_TERMINAL` names the `WindowsTerminal.exe` of a portable build, whose settings
 //! are in the `settings` folder beside it. Without it the driver runs the installed one, `wt.exe`.
@@ -99,9 +100,9 @@ impl WindowsTerminal {
         }
         std::fs::write(&path, ours)
             .map_err(|error| Error::Io(path.display().to_string(), error))?;
-        // (A Windows Terminal that's running, as the runner's own console is on Server 2025,
-        // takes new settings a moment after they change, and a window opened before that has
-        // the old padding, and so the wrong size.)
+        // A running Windows Terminal needs time to reload its settings. Opening a window too
+        // early uses the old padding and gives the wrong size. The Server 2025 runner already has
+        // Windows Terminal open.
         std::thread::sleep(SETTINGS_RELOAD);
         Ok(())
     }
@@ -135,8 +136,8 @@ fn settings_path() -> Result<PathBuf, Error> {
         .join("settings.json"))
 }
 
-/// The settings the driver runs Windows Terminal with: tabs that close with their program, no
-/// animations or confirmations, and `exportBuffer` to `export` on a key.
+/// Configures Windows Terminal to close tabs when programs exit, disable animations and
+/// confirmations, and bind a key to `exportBuffer` with `export` as its destination.
 pub fn settings(export: &Path) -> String {
     Json::object([
         (
@@ -372,9 +373,8 @@ impl Driver for WindowsTerminal {
         console::screenshot(path)
     }
 
-    /// Reads the screen back until a row holds `marker`, as every driver does, but reads again
-    /// after a failed export until `timeout` passes, since a new window takes the export's key
-    /// only once it has settled.
+    /// Reads the screen until a row contains `marker`. A new window can miss the export shortcut
+    /// before it settles, so retry failed exports until `timeout` expires.
     fn wait_for(&mut self, marker: &str, timeout: Duration) -> Result<Readback, Error> {
         let deadline = Instant::now() + timeout;
         loop {

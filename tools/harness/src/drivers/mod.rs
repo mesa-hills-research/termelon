@@ -114,7 +114,7 @@ pub fn profile(name: &str, version: &str) -> Option<Profile> {
             Some(profile)
         }
         "kitty" if numbers.as_slice() < [0, 43].as_slice() => Some(Profile::kitty()),
-        // kitty 0.43 draws blink (its changelog), and still no rapid blink, hidden text or
+        // kitty 0.43 draws blink (its changelog), and still no rapid blink, hidden text, or
         // overline (`cursor_from_sgr` in 0.45.0's `cursor.c`).
         "kitty" => Some(Profile {
             ignored_sgr: vec![6, 8, 53],
@@ -122,10 +122,9 @@ pub fn profile(name: &str, version: &str) -> Option<Profile> {
             ..Profile::kitty()
         }),
         "xterm" => Some(Profile::xterm()),
-        // WezTerm runs with its defaults, so without the kitty keyboard protocol, and keeps
-        // Alt+Enter (full screen), Ctrl+Tab and Ctrl+Shift+Tab (the next and previous tab) for
-        // itself, as its default key assignments have them. A cell keeps one intensity, so bold
-        // and dim replace each other.
+        // WezTerm's defaults disable the kitty keyboard protocol. Alt+Enter toggles full screen.
+        // Ctrl+Tab selects the next tab and Ctrl+Shift+Tab selects the previous one. None reaches
+        // the program. Each cell has one intensity, so bold and dim replace each other.
         "wezterm" => {
             let mut profile = Profile {
                 name: "wezterm".to_owned(),
@@ -160,10 +159,9 @@ pub fn profile(name: &str, version: &str) -> Option<Profile> {
             bound_keys: Vec::new(),
             ..Profile::xterm()
         }),
-        // Alacritty has the kitty keyboard protocol and ignores modifyOtherKeys, as a run of 0.13.2
-        // showed. Its default bindings send the legacy bytes of Shift+Tab and Backspace with Shift
-        // or Alt under the protocol too (`default_key_bindings` in its `bindings.rs`), and
-        // Shift+Enter sends its text.
+        // Alacritty 0.13.2 supports the kitty keyboard protocol but ignores modifyOtherKeys. Even
+        // with the protocol enabled, `default_key_bindings` in `bindings.rs` sends legacy bytes
+        // for Shift+Tab and for Backspace with Shift or Alt. Shift+Enter sends its text.
         "alacritty" => {
             let mut profile = Profile {
                 name: "alacritty".to_owned(),

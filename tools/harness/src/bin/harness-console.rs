@@ -5,16 +5,18 @@
 //! harness-console attach PID
 //! ```
 //!
-//! `launch` runs in a new console, a conhost window or a Windows Terminal tab. It sets the
-//! console's buffer and window to the size asked for, writes its own process id to the file
-//! asked for, and runs the program with the console as its input and output, ending with its exit
-//! code.
+//! `launch` starts a program in a new console, a conhost window, or a Windows Terminal tab. It
+//! sets the console buffer and window size and can write its own process ID to a file. The
+//! program uses the console for input and output. The helper returns the program's exit code.
 //!
-//! `attach` attaches to the console of process `PID` and answers requests as JSON lines on its
-//! standard input and output, after a first `{"ready":true}`. `{"read":true}` gives the window's
-//! text, a line per row, its cursor and whether it shows. `{"send":HEX}` types bytes as
-//! characters with no key, `{"keys":[[DOWN,VK,SCAN,UNIT,STATE],...]}` types key records, and
-//! `{"quit":true}` ends it.
+//! `attach` connects to the console of process `PID` and prints `{"ready":true}`. It then reads
+//! and writes one JSON object per line on standard input and output.
+//!
+//! - `{"read":true}` returns one line of text per window row plus the cursor position and
+//!   visibility.
+//! - `{"send":HEX}` types bytes as characters without a key.
+//! - `{"keys":[[DOWN,VK,SCAN,UNIT,STATE],...]}` sends key records.
+//! - `{"quit":true}` stops the helper.
 
 use std::io::{self, Write as _};
 use std::process::ExitCode;

@@ -1,10 +1,10 @@
-//! `--keys`: the raw bytes the terminal sends for the keys and mouse events the harness presses.
+//! `--keys` records raw input from the harness's key and mouse events. The probe bypasses the
+//! framework because its decoder would consume the bytes we want to save.
 //!
-//! The probe puts the terminal in raw mode with `stty`, turns on the mode asked for with the
-//! terminal's own sequences, shows `probe-keys:ready`, and appends every byte it reads to the
-//! input file as it comes, until its input ends or `--hold` passes. The framework isn't involved,
-//! since its terminal decodes the bytes this saves. The bytes that set the mode go to the record
-//! file, so the harness can play them to `termelon-vt` and ask it what the terminal should send.
+//! The probe selects raw mode with `stty`, sends the requested mode sequences, and displays
+//! `probe-keys:ready`. It appends bytes to the input file as they arrive until EOF or the
+//! `--hold` timeout. It saves the mode sequences to the recording so the harness can replay them
+//! in `termelon-vt` to predict the terminal's input bytes.
 
 use std::io::{self, Read as _, Write as _};
 use std::process::{Command, Stdio};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 pub(crate) const READY: &str = "probe-keys:ready";
 
 /// How keys are asked to be reported, with the sequences that ask and undo it. Every mode also
-/// asks for SGR mouse reports of presses, releases and the wheel.
+/// asks for SGR mouse reports of presses, releases, and the wheel.
 pub(crate) const MODES: [(&str, &str, &str); 3] = [
     ("legacy", "", ""),
     ("disambiguate", "\x1b[>1u", "\x1b[<u"),

@@ -1,4 +1,4 @@
-//! Mouse reports in SGR, X10 and urxvt form, from xterm's control sequences document.
+//! Mouse reports in SGR, X10, and urxvt form, from xterm's control sequences document.
 
 use super::*;
 use crate::event::{MouseButton, MouseEvent, MouseEventKind};

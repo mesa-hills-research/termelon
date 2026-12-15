@@ -9,7 +9,7 @@ use termelon::{
     UnderlineStyle,
 };
 
-/// A scene: its name, how it draws, and where it leaves the cursor (`None` hides it).
+/// A scene's name, drawing routine, and final cursor position (`None` hides the cursor).
 pub(crate) struct Scene {
     /// The name the harness asks for.
     pub(crate) name: &'static str,
@@ -203,9 +203,9 @@ impl FeedRows<u16> for Rows {
     }
 }
 
-/// A feed between a title and a column of notes, three rows down from its start in frame 1 and
-/// one back up in frame 2, so the terminal scrolls a region one way and then the other. The
-/// notes share the feed's rows, so they're written again after each scroll.
+/// Draws a feed beside a column of notes under a title. Frame 1 scrolls down three rows and frame
+/// 2 scrolls back up one row. The notes share the feed's rows and need redrawing after each
+/// scroll.
 fn scroll(b: &mut Buffer, frame: u8) {
     let area = b.area();
     let feed = Rect::new(0, 1, 60, area.height.saturating_sub(2));

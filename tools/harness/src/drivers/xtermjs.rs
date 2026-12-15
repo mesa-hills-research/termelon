@@ -50,8 +50,8 @@ impl XtermJs {
     }
 }
 
-/// Rebuilds the screen from the script's answer to `{"read":true}`: rows with SGR and OSC 8,
-/// the cursor, and whether it shows.
+/// Rebuilds the screen from the script's response to `{"read":true}`. It includes rows with SGR
+/// and OSC 8, cursor position, and cursor visibility.
 ///
 /// # Errors
 ///

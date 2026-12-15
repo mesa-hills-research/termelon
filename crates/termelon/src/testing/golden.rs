@@ -1,10 +1,12 @@
-//! Golden files, which hold what a test expects to see, such as a screen's text or styled text.
+//! Golden files store expected output such as a screen's plain or styled text.
 //!
-//! An assertion compares what the test got with its golden file and fails with the lines that
-//! differ. With `UPDATE_GOLDENS=1` set, it writes what the test got to the file instead, creating
-//! it and its directory where needed, so a change made on purpose is accepted by running the tests
-//! once and reviewing the files' diff. A relative path starts at the package's directory, where
-//! `cargo test` runs tests.
+//! Each assertion compares the actual output with a golden file. A mismatch fails the test and
+//! shows the lines that differ. Paths are relative to the package directory where `cargo test`
+//! runs the tests.
+//!
+//! To accept a deliberate change, run the tests once with `UPDATE_GOLDENS=1` and review the diff.
+//! This writes the actual output to the golden file and creates the file and its directory if
+//! needed.
 //!
 //! ```no_run
 //! use termelon::testing::{TestTerminal, golden};
@@ -22,25 +24,25 @@ use std::path::Path;
 /// The lines of context shown around each difference.
 const CONTEXT: usize = 2;
 
-/// Checks `actual`, a screen's text, against the golden file at `path`, or writes it there under
-/// `UPDATE_GOLDENS=1`. The file ends with a line break, which the comparison leaves out.
+/// Compares the screen text in `actual` with the golden file at `path`. With `UPDATE_GOLDENS=1`
+/// it writes the file instead. The comparison ignores the file's final line break.
 ///
 /// # Panics
 ///
-/// When the file differs from `actual`, with the lines that differ, and when it can't be read, or
-/// written under `UPDATE_GOLDENS=1`.
+/// Panics with a diff if the file doesn't match `actual`. Also panics if reading the file
+/// fails or if writing it fails with `UPDATE_GOLDENS=1`.
 #[track_caller]
 pub fn assert_text<P: AsRef<Path>>(path: P, actual: &str) {
     assert_golden(path.as_ref(), actual, Kind::Text);
 }
 
-/// Checks `actual`, a screen in the styled-text format, against the golden file at `path`, or
-/// writes it there under `UPDATE_GOLDENS=1`.
+/// Compares the styled screen in `actual` with the golden file at `path`. With `UPDATE_GOLDENS=1`
+/// it writes the file instead.
 ///
 /// # Panics
 ///
-/// When the file differs from `actual`, with the lines that differ, and when it can't be read, or
-/// written under `UPDATE_GOLDENS=1`.
+/// Panics with a diff if the file doesn't match `actual`. Also panics if reading the file
+/// fails or if writing it fails with `UPDATE_GOLDENS=1`.
 #[track_caller]
 pub fn assert_styled<P: AsRef<Path>>(path: P, actual: &str) {
     assert_golden(path.as_ref(), actual, Kind::Styled);
@@ -110,8 +112,8 @@ fn check(path: &Path, actual: &str, kind: Kind, update: bool) -> Result<(), Stri
     ))
 }
 
-/// The lines of `expected` and `actual` that differ, with a little context, in the style of a
-/// unified diff.
+/// Returns the lines that differ between `expected` and `actual` with a few lines of context in
+/// unified diff format.
 fn diff(expected: &str, actual: &str) -> String {
     let old: Vec<&str> = expected.lines().collect();
     let new: Vec<&str> = actual.lines().collect();
@@ -143,8 +145,9 @@ fn diff(expected: &str, actual: &str) -> String {
     out
 }
 
-/// The edits that turn `old` into `new`, each a mark (` `, `-` or `+`), the line's number in
-/// `old` (where a `+` line would go), and the line, from a longest common subsequence.
+/// Computes the edits from `old` to `new` using a longest common subsequence. Each edit contains
+/// a marker (` `, `-`, or `+`), a line number in `old`, and the line itself. For an insertion the
+/// number is where the new line would go.
 fn edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(char, usize, &'a str)> {
     let (n, m) = (old.len(), new.len());
     // (lengths[i][j] is the longest common subsequence of old[i..] and new[j..].)

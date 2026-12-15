@@ -1,6 +1,6 @@
-//! A coding agent's screen, with Termelon's mascot. It plays a made-up session on a loop, where a
-//! request is typed and sent, a reply streams in, and three tools run, one of them an edit shown
-//! with its diff. q or Ctrl+C quits.
+//! A coding agent's screen with Termelon's mascot. The demo repeats a fictional session. A user
+//! types and sends a request, a reply streams in, and three tools run. A diff shows the edit made
+//! by one of them. Press q or Ctrl+C to quit.
 //!
 //! ```sh
 //! cargo run --example agent_demo
@@ -80,7 +80,7 @@ fn play() -> Result<(), Box<dyn Error>> {
                     shown = None;
                     continue;
                 }
-                // (The terminal is still taking the last frame, so try again soon.)
+                // Retry soon while the writer finishes the previous frame.
                 Drawn::Held => wait = Duration::from_millis(10),
                 _ => {}
             }
@@ -222,9 +222,9 @@ impl Step {
 /// What the screen shows at a moment of the loop.
 #[derive(Debug, Clone, PartialEq)]
 struct Scene {
-    /// The transcript and the input box, which a full frame draws.
+    /// The transcript and input box drawn in a full frame.
     content: Content,
-    /// What changes in place, which a partial frame draws.
+    /// The content updated in place by a partial frame.
     motion: Motion,
 }
 
@@ -508,8 +508,8 @@ fn draw_transcript(
             text,
             running: matches!(entry, Entry::Tool { running: true, .. }),
         });
-        // (An edit's diff follows it once it's done, removed lines in the flesh's red and added
-        // ones in the rind's green.)
+        // Show the diff after the edit finishes. Use the flesh's red for deletions and the
+        // rind's green for additions.
         if let Entry::Tool {
             diff,
             running: false,
@@ -582,9 +582,9 @@ fn draw_input(frame: &mut Frame<'_>, area: Rect, typed: &str, theme: &Theme) {
     frame.set_cursor_position((inside.x + width.min(inside.width), inside.y));
 }
 
-/// Termelon's mascot, a prompt's `>_` for eyes, winking, over a smile that's a slice of melon.
+/// Termelon's mascot. The `>_` prompt forms the winking eyes and a melon slice forms the smile.
 struct Face {
-    /// The pixels, `G` for the rind's green and `F` for the flesh, two rows to a row of cells.
+    /// Two rows of pixels per row of cells. `G` marks the green rind and `F` marks the flesh.
     pixels: &'static [&'static str],
 }
 

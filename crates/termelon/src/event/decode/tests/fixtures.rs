@@ -1,11 +1,11 @@
-//! The bytes real terminals sent for the harness's scripted keys and mouse events, decoded.
+//! Decodes real terminal input from scripted key and mouse events.
 //!
-//! Each directory in `tests/fixtures/input` is a terminal, its version and a mode, and its
-//! `input.txt` has a line for each event the harness pressed, its name, a tab and the bytes in
-//! hex, as `tools/harness` writes them. Every event decodes to one event, or to none where the
-//! terminal sent nothing. Where the event decoded isn't the one pressed, since the encoding can't
-//! carry a modifier, `decoded.txt` beside it lists it with what it decoded to.
-//! `UPDATE_GOLDENS=1` writes `decoded.txt` as the decoder has it now.
+//! Each directory in `tests/fixtures/input` identifies a terminal, version, and mode.
+//! `tools/harness` writes one line per event to `input.txt` with the event name, a tab, and the
+//! bytes in hex. Each line should decode to one event unless the terminal sent no bytes.
+//!
+//! Some encodings lose modifiers. `decoded.txt` lists events that decode differently alongside
+//! the results. Set `UPDATE_GOLDENS=1` to regenerate it with the current decoder.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -58,8 +58,8 @@ fn modifiers(mods: KeyModifiers) -> String {
     .collect()
 }
 
-/// A key as the harness names it, such as `ctrl+a`, `shift+tab` or `page_up`. A capital comes
-/// with shift, so `A` with shift is `shift+a`.
+/// Formats a key name for the harness. Examples include `ctrl+a`, `shift+tab`, and `page_up`. An
+/// uppercase `A` with Shift becomes `shift+a`.
 fn key_name(key: &KeyEvent) -> String {
     let mut mods = key.modifiers;
     let code = match key.code {

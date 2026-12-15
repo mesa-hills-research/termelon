@@ -1,6 +1,6 @@
-//! What a coding agent's transcript holds: the user's messages, thinking, replies with bold and code
-//! spans, highlighted code, tool calls and their results, diffs and notices, with some Japanese,
-//! Chinese and emoji among them.
+//! A coding agent's transcript includes user messages, thinking, replies with bold text and code
+//! spans, highlighted code, tool calls and results, diffs, and notices. Some items include
+//! Japanese, Chinese, and emoji.
 
 use crate::model::Color;
 use crate::scene::{Rng, Row, Span, accent, dim, on_background, palette, text, wrap};
@@ -460,7 +460,7 @@ const REPLY_PARAGRAPHS: [&str; 4] = [
     "Next I will update the docs. The page for the parser says blank lines are skipped, which was true before this change and is not now.",
 ];
 
-/// A reply that streams in: its words and code lines, in order.
+/// A chunk of a streaming reply. Words and code lines arrive in order.
 #[derive(Clone, Debug)]
 pub(crate) enum Part {
     Words(Vec<Span>),

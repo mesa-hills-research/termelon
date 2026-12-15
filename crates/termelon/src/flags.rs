@@ -1,7 +1,8 @@
 //! Sets of named flags in an integer, for `Modifier` and `KeyModifiers`.
 
-/// Defines a newtype over an unsigned integer with named flags, set operations as `const fn`s, the
-/// `|`, `&`, `-` and `!` operators with their assigning forms, and a `Debug` that names the flags.
+/// Defines a newtype over an unsigned integer. It has named flags, `const fn` set operations, and
+/// `Debug` output that names the flags. It supports `|`, `&`, and `-` with their assignment
+/// forms, plus `!`.
 macro_rules! flags {
     (
         $(#[$meta:meta])*

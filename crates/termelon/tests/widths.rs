@@ -1,11 +1,11 @@
 //! Widths of every sequence in Unicode's `emoji-test.txt` and every range of `EastAsianWidth.txt`,
 //! under each combination of the width profile's rules.
 //!
-//! The expected widths come from the files' own data (each sequence's status, each range's East
-//! Asian width and general category), the properties in `DerivedCoreProperties.txt` and
-//! `GraphemeBreakProperty.txt` that make a character zero-width, and the rules documented on
-//! `WidthProfile`. Trimmed copies of the four files, from Unicode 17.0 as unicode-width 0.2.2 uses,
-//! are in `tests/data`.
+//! The expected widths follow the rules on `WidthProfile`. They depend on each sequence's status
+//! and each range's East Asian width and general category. `DerivedCoreProperties.txt` and
+//! `GraphemeBreakProperty.txt` supply the properties that make characters zero-width.
+//! `tests/data` contains trimmed copies of all four files from Unicode 17.0, the version used by
+//! unicode-width 0.2.2.
 
 use std::collections::HashSet;
 
@@ -113,9 +113,9 @@ impl ZeroWidth {
     }
 }
 
-/// The cells one character takes on its own, from its East Asian width, its general category and
-/// the properties above, with the few exceptions unicode-width's documentation lists, and the
-/// halfwidth katakana sound marks, which terminals draw as characters of their own.
+/// Computes the width of a single character from its East Asian width, general category, and the
+/// properties above. Accounts for the exceptions documented by unicode-width and for halfwidth
+/// katakana sound marks. Terminals draw those marks as separate characters.
 fn expected_char_width(cp: u32, range: &Range, zero: &ZeroWidth, profile: WidthProfile) -> usize {
     match cp {
         0xFF9E | 0xFF9F | 0x2D7F => return 1,
@@ -206,9 +206,8 @@ fn is_modifier(c: char) -> bool {
     ('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
 }
 
-/// What the file says of single code points: those with emoji presentation (fully-qualified on
-/// their own, or a component) and those with text presentation (unqualified on their own, or a
-/// keycap base).
+/// Presentation of single code points in the file. Fully qualified characters and components use
+/// emoji presentation. Unqualified characters and keycap bases use text presentation.
 struct Presentation {
     emoji: HashSet<char>,
     text: HashSet<char>,

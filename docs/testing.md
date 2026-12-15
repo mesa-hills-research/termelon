@@ -1,11 +1,11 @@
 # Testing
 
-`termelon::testing::TestTerminal` is a terminal in memory. It draws frames through the same code
-as `Terminal` (the buffers, the diff and the encoder) and feeds the bytes to `termelon-vt`, a
-terminal emulator, so a test checks what a terminal would show, the cursor included, rather than
-what the buffer holds. Goldens keep a screen's text or styled text in a file beside the test.
+`termelon::testing::TestTerminal` runs in memory. It uses the same buffers, diff, and encoder as
+`Terminal` and sends the output bytes to the `termelon-vt` emulator. Your tests can check what a
+terminal would actually display, including the cursor, rather than just the contents of the
+buffer. Golden files store the screen's plain or styled text alongside the test.
 
-The module comes with the `testing` feature.
+Enable the `testing` feature to use this module:
 
 ```toml
 [dev-dependencies]
@@ -14,7 +14,7 @@ termelon = { version = "0.2", features = ["testing"] }
 
 ## A test
 
-A program that draws with a function of its own tests it by drawing into a `TestTerminal`.
+Pass your drawing function to `TestTerminal::draw` through a closure:
 
 ```rust
 use termelon::layout::{Position, Rect};
@@ -40,37 +40,37 @@ fn the_prompt_shows_on_the_last_row() {
 }
 ```
 
-`draw` returns the `CompletedFrame`, as `Terminal::draw` does, so a test can also look at the buffer
-the frame drew. It fails when the frame wrote a sequence the emulator doesn't know, which no frame
-should.
+On success `TestTerminal::draw` returns a `CompletedFrame` so you can also inspect the buffer.
+This is the same type you get in `Drawn::Written` from `Terminal::draw`. The call fails if a
+frame emits a sequence the emulator doesn't recognize. No frame should do that.
 
 ## The screen
 
 `term.screen()` reads back what the terminal shows.
 
-| Method | Gives |
+| Method | Result |
 |---|---|
-| `text()` | The rows joined with `\n`, wide characters' continuation cells left out and trailing spaces trimmed |
-| `rows()` | The same rows, one string each |
-| `styled()` | The screen in the styled-text format, below |
-| `to_html()` | An HTML fragment with the colours and attributes, for looking at a screen in a browser |
-| `to_svg()` | An SVG image of the screen, for docs. `vt::SvgAnimation` makes an animated one of screens one after another |
-| `cursor()` | The cursor's position, shape and blinking, or `None` when it's hidden |
-| `cell(x, y)` | One cell, with its text, its width and its style as the terminal has it |
+| `text()` | Rows joined with `\n` after trimming trailing spaces and omitting continuation cells of wide characters |
+| `rows()` | One string per row with the same trimming and omissions |
+| `styled()` | The screen in the styled-text format described below |
+| `to_html()` | An HTML fragment with colours and attributes for viewing in a browser |
+| `to_svg()` | An SVG image of the screen for documentation. Use `vt::SvgAnimation` to animate a sequence of screens. |
+| `cursor()` | The cursor's position, shape, and blink setting, or `None` if hidden |
+| `cell(x, y)` | The text, width, and style of a cell as displayed by the terminal |
 
-Colours on the screen are the ones the terminal got. A frame that paints in RGB shows as the nearest
-of 256 colours on a terminal with 256, and a space whose style doesn't show (bold with no
-background) may arrive as a plain space, since the encoder writes what looks the same.
+The screen shows the colours the terminal received. On a 256-colour terminal an RGB colour
+becomes the nearest available palette match. The encoder can also replace a styled space with a
+plain one if they look the same. A bold space with no background is one example.
 
-`term.emulator()` gives the whole emulator, for what the screen doesn't show, such as the modes set,
-the title, OSC 52 writes, or the events, which list each character drawn and whether the cursor
-showed then.
+Use `term.emulator()` to inspect state and events that aren't on screen. You can check the active
+modes, title, OSC 52 writes, and event log. The log records each character drawn and whether the
+cursor was visible at the time.
 
 ## Styled text
 
-Styled text is a line format that reads well in a diff. It gives the size, the cursor, a `text`
-line for each row, and after it a `style` line for each run of cells in one style other than the
-default, with the row, the start and end columns and the attributes.
+The styled-text format puts each record on a separate line to make diffs easy to read. After the
+size and cursor, each row has a `text` line followed by one `style` line per run of cells sharing
+a non-default style. Each `style` line lists the row, start and end columns, and attributes.
 
 ```text
 size 12 2
@@ -81,13 +81,14 @@ text 1 "failed: 2"
 style 1 0 7 fg=red bold
 ```
 
-`termelon-vt`'s documentation gives the format in full, version 1.
+See the `termelon-vt` documentation for the full specification of version 1.
 
 ## Goldens
 
-`golden::assert_text(path, &text)` and `golden::assert_styled(path, &styled)` compare with the file
-at `path`, relative to the package's directory, where `cargo test` runs tests. A difference fails
-the test with the lines that differ, marked `-` for the golden and `+` for what the test got.
+`golden::assert_text(path, &text)` and `golden::assert_styled(path, &styled)` compare the output
+with the file at `path`. Paths are relative to the package directory where `cargo test` runs the
+tests. A mismatch fails the test and shows a diff. Lines marked `-` come from the golden file and
+lines marked `+` show the actual output.
 
 ```text
 the text differs from the golden tests/goldens/prompt.txt, whose lines are marked - and the test's +.
@@ -99,17 +100,21 @@ Run the test with UPDATE_GOLDENS=1 to accept it.
 + › ask again
 ```
 
-`UPDATE_GOLDENS=1 cargo test` writes each golden with what its test got, creating missing files and
-directories, instead of failing. Review the diff of the golden files before committing them.
+Run `UPDATE_GOLDENS=1 cargo test` to write each test's output to its golden file instead of
+failing on a difference. This creates any missing files and directories. Review the diff before
+committing the golden files.
 
 ## Terminals and capabilities
 
-A `TestTerminal` plays xterm unless `with_profile` names another terminal, one of the profiles of
-`termelon-vt` (`xterm`, `kitty`, `konsole`, `windows_terminal`, `tmux_3_4`, `linux_console` and
-`silent`), which `termelon::testing::vt` re-exports. A profile decides how the emulator measures
-characters, which modes it has and what it answers. The capabilities are what the startup probe
-finds in that terminal, as `Terminal::open` would, unless `with_caps` gives them, and
-`with_options` sets the `Options` the setup follows.
+`TestTerminal` emulates xterm by default. Pass a profile to `with_profile` to choose a different
+terminal. A profile determines how the emulator measures characters, which modes it supports, and
+how it answers queries.
+
+`termelon::testing::vt` re-exports the `termelon-vt` profiles. Choose from `xterm`, `kitty`,
+`konsole`, `windows_terminal`, `tmux_3_4`, `linux_console`, and `silent`.
+
+The startup probe detects the emulated terminal's capabilities just as `Terminal::open` would.
+Use `with_caps` to supply them instead. Pass `Options` to `with_options` to configure setup.
 
 ```rust
 use termelon::caps::{Capabilities, ColorDepth};
@@ -120,13 +125,13 @@ caps.colors = ColorDepth::Ansi16;
 let term = TestTerminal::new(80, 24).with_profile(vt::Profile::kitty()).with_caps(caps);
 ```
 
-Frames measure text with the capabilities' width profile, and so does the program's own measuring
-inside the draw closure, `Line::width` and `text::width` included. Code that measures outside it
-can run under `text::with_width_profile`.
+Frames use the width profile from the terminal's capabilities. Your own measurements inside the
+draw closure use it too, including calls to `Line::width` and `text::width`. For measurements
+outside the closure, use `text::with_width_profile`.
 
-A profile can take quirks, behaviours some terminals have that a program shouldn't rely on, such as
-ignoring the autowrap switch or leaving half of an overwritten wide character. A test that draws
-under each of `vt::Quirk::ALL` checks that a screen shows right whatever the terminal does there.
+A program shouldn't rely on quirks that vary between terminals. Some terminals ignore the
+autowrap switch or leave half a wide character after an overwrite. Add each quirk in
+`vt::Quirk::ALL` to a profile in turn and draw the screen to check that it still looks right:
 
 ```rust
 for quirk in vt::Quirk::ALL {
@@ -136,17 +141,17 @@ for quirk in vt::Quirk::ALL {
 }
 ```
 
-## Partial frames, resizes and clears
+## Partial frames, resizes, and clears
 
-`draw_regions(&regions, ...)` draws a partial frame as `Terminal::draw_regions` does. It returns
-`Drawn::FullFrameDue` without calling the closure before the first frame, after `resize(width,
-height)` and after `clear()`, and the next `draw` then redraws the whole screen.
+`draw_regions(&regions, ...)` draws a partial frame just like `Terminal::draw_regions`. Before
+the first frame, after `resize(width, height)`, and after `clear()`, it returns
+`Drawn::FullFrameDue` without calling the closure. The next `draw` redraws the entire screen.
 
 ## Bytes
 
-`take_output()` gives the bytes written since the last call, as a terminal would have got them. The
-first frame's begin with the setup a terminal gets at open (the alternate screen, the modes the
-options turn on), so a test of a later frame's bytes takes the output once before drawing it.
+`take_output()` returns the bytes a terminal would have received since the last call. The first
+frame starts with the setup commands to enter the alternate screen and enable the requested
+modes. To check the bytes of a later frame, call `take_output()` once before drawing it:
 
 ```rust
 let mut term = TestTerminal::new(20, 2);

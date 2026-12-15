@@ -1,4 +1,4 @@
-//! The console while a program has it, with its writer, its reader and its modes, as
+//! The console while a program has it, with its writer, its reader, and its modes, as
 //! `restore::screen::Screen` is the terminal on Unix.
 
 use std::io::{self, Write};
@@ -39,9 +39,9 @@ pub(crate) struct ScreenOn<C> {
     closed: bool,
 }
 
-/// What of `enabled` the console takes in input `mode`. The kitty keyboard flags go only where
-/// keys come as bytes. Under a pseudoconsole the push reaches the terminal, which would then send
-/// keys a client reading records can't take.
+/// Returns the settings supported by input `mode`. Only push kitty keyboard flags when reading
+/// bytes. Under a pseudoconsole the push reaches the terminal and changes the key encoding to one
+/// a client reading records can't decode.
 fn effective(enabled: &Enabled, mode: InputMode) -> Enabled {
     let mut effective = enabled.clone();
     if mode == InputMode::Records {
@@ -65,12 +65,13 @@ impl<W: Write> Write for Direct<W> {
 }
 
 impl<C: Console> ScreenOn<C> {
-    /// Takes the console. It saves its modes and code pages and sets them for the program (input
-    /// as key records, output reading escape sequences, both code pages UTF-8), starts the writer
-    /// and the reader, whose decoder `decoder` makes from the byte Backspace sends. A panic gives
-    /// the console back from now on, where `install_panic_hook` was called. It sends nothing
-    /// until [`enable`](Self::enable). When it fails, the console is as it was. A console without
-    /// virtual terminal processing fails with [`io::ErrorKind::Unsupported`].
+    /// Opens the console and saves its modes and code pages. Selects key records for input,
+    /// enables escape sequences for output, and sets both code pages to UTF-8. Starts the writer
+    /// and reader. Calls `decoder` with the Backspace byte to build the reader's decoder.
+    ///
+    /// If `install_panic_hook` was called, panic handling now covers the console. Nothing is sent
+    /// until [`enable`](Self::enable). On failure the console retains its original settings. A
+    /// console without virtual terminal processing returns [`io::ErrorKind::Unsupported`].
     pub(crate) fn open<D: Decode>(
         console: C,
         decoder: impl FnOnce(u8) -> D,
@@ -172,10 +173,10 @@ impl<C: Console> ScreenOn<C> {
         Ok(())
     }
 
-    /// Adds `enabled` to what the reset undoes, which keeps what was turned off since, takes
-    /// mouse records (with quick edit off) when the mouse is on, and passes focus records on when
-    /// focus reports are. The program sends what turns the change on. A console that refuses the
-    /// input mode keeps the one it had, which only a console gone wrong does.
+    /// Updates the reset to cover `enabled` and any previously enabled modes. Enabling mouse
+    /// input selects mouse records and disables Quick Edit. Enabling focus reports passes focus
+    /// records through. The program sends the commands that apply the change. If the console
+    /// rejects the new input mode, it keeps the old one.
     pub(crate) fn set_enabled(&self, enabled: &Enabled) {
         *lock(&self.enabled) = enabled.clone();
         let undo = {
@@ -243,16 +244,16 @@ impl<C: Console> ScreenOn<C> {
         }
     }
 
-    /// Makes a console control event (Ctrl+Break, the console window closing, logoff or shutdown)
-    /// give the console back before the system ends the process, as a program's own signal
-    /// handling does on Unix. Fails when the handler couldn't be installed.
+    /// Registers a handler to restore the console before Windows ends the process on Ctrl+Break,
+    /// console closure, logoff, or shutdown. This serves the same purpose as Unix signal
+    /// handling. Returns an error if registration fails.
     pub(crate) fn restore_on_console_events(&self) -> io::Result<()> {
         restore_on_console_events(&self.console_events)
     }
 
-    /// Gives the console back as closing does, its modes as the program found them, and holds the
-    /// reader still, for running another program on it, such as an editor, until
-    /// [`reacquire`](Self::reacquire). Fails when the console couldn't be given back.
+    /// Restores the original console modes and pauses the reader until
+    /// [`reacquire`](Self::reacquire) so another program can use the console. Returns an error if
+    /// the console can't be released.
     pub(crate) fn release(&self) -> io::Result<()> {
         if let Some(reader) = &self.reader {
             reader.park();

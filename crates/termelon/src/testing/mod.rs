@@ -1,10 +1,10 @@
 //! A terminal in memory for tests, [`TestTerminal`], and [`golden`] files to compare its screen
 //! with.
 //!
-//! [`TestTerminal`] draws frames as `Terminal` does, through the same buffers, diff and encoder,
-//! and feeds the bytes to [`vt`], a terminal emulator. So its [`screen`](TestTerminal::screen) is
-//! what a terminal would show, the cursor included, and a test can check the bytes too. The module
-//! needs the `testing` feature, which brings in the emulator.
+//! [`TestTerminal`] uses the same buffers, diff, and encoder as `Terminal`. It sends the bytes to
+//! the [`vt`] emulator. Tests can inspect the bytes and check what would appear on the
+//! [`screen`](TestTerminal::screen), including the cursor. The `testing` feature enables this
+//! module and adds the emulator dependency.
 //!
 //! ```
 //! use termelon::layout::{Position, Rect};
@@ -25,7 +25,7 @@ pub mod golden;
 #[cfg(test)]
 mod tests;
 
-/// The terminal emulator behind [`TestTerminal`], for its profiles, cells and colours.
+/// The terminal emulator behind [`TestTerminal`], for its profiles, cells, and colours.
 pub use termelon_vt as vt;
 
 use crate::caps::env::Hints;
@@ -37,14 +37,16 @@ use crate::output::{CompletedFrame, Cursor, CursorShape};
 use crate::terminal::{Drawn, Options, enabled};
 use crate::text;
 
-/// A terminal in memory, which draws frames as `Terminal` does and keeps what a terminal would show
-/// for the bytes.
+/// An in-memory terminal. It draws frames like `Terminal` and shows how a terminal would display
+/// the resulting bytes.
 ///
-/// It plays xterm unless [`with_profile`](Self::with_profile) names another terminal, and its
-/// capabilities are what the startup probe finds in that terminal unless
-/// [`with_caps`](Self::with_caps) gives them. Its first frame sends the setup a terminal gets at
-/// open, for the [`Options`] given, so [`take_output`](Self::take_output) starts with it. Frames
-/// are drawn with the capabilities' width profile, which text measures with inside the closure.
+/// By default it emulates xterm. Choose another terminal with
+/// [`with_profile`](Self::with_profile). The startup probe detects the emulated terminal's
+/// capabilities unless you supply them with [`with_caps`](Self::with_caps).
+///
+/// The first frame starts with the setup commands for the given [`Options`], so
+/// [`take_output`](Self::take_output) starts with those commands too. Frames and text
+/// measurements inside the closure use the width profile from the capabilities.
 ///
 /// ```
 /// use termelon::caps::{Capabilities, ColorDepth};
@@ -101,8 +103,8 @@ impl TestTerminal {
         }
     }
 
-    /// The terminal playing the one `profile` describes, with the capabilities the probe finds in
-    /// it unless [`with_caps`](Self::with_caps) gave them.
+    /// Emulates the terminal specified by `profile`. Probes its capabilities unless you supplied
+    /// them with [`with_caps`](Self::with_caps).
     #[must_use]
     pub fn with_profile(mut self, profile: vt::Profile) -> Self {
         if !self.caps_given {
@@ -142,7 +144,7 @@ impl TestTerminal {
     ///
     /// # Errors
     ///
-    /// The sequences the emulator didn't know, which the frame wrote all the same.
+    /// Returns an error listing any sequences in the frame that the emulator didn't recognize.
     pub fn draw<F: FnOnce(&mut Frame<'_>)>(
         &mut self,
         render: F,
@@ -167,7 +169,7 @@ impl TestTerminal {
     ///
     /// # Errors
     ///
-    /// The sequences the emulator didn't know, which the frame wrote all the same.
+    /// Returns an error listing any sequences in the frame that the emulator didn't recognize.
     pub fn draw_regions<F: FnOnce(&mut Frame<'_>)>(
         &mut self,
         regions: &[Rect],
@@ -189,8 +191,8 @@ impl TestTerminal {
         fed.map(|()| Drawn::Written(done))
     }
 
-    /// Changes the size, as a terminal window does. The emulator's screen keeps what fits, and the
-    /// next frame redraws everything.
+    /// Resizes the terminal window. The emulator keeps the part of the screen that fits. The next
+    /// frame redraws everything.
     pub fn resize(&mut self, width: u16, height: u16) {
         self.size = Size::new(width, height);
         self.emulator.resize(width, height);
@@ -201,7 +203,7 @@ impl TestTerminal {
         self.redraw = true;
     }
 
-    /// The bytes written since the last call, as a terminal would have been sent them.
+    /// Returns the bytes a terminal would have received since the last call.
     pub fn take_output(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.output)
     }
@@ -228,7 +230,8 @@ impl TestTerminal {
         self.size
     }
 
-    /// The emulator, for what [`Screen`] doesn't show, such as the modes set or the events.
+    /// Returns the emulator for inspecting details missing from [`Screen`] such as active modes
+    /// and events.
     pub fn emulator(&self) -> &vt::Emulator {
         &self.emulator
     }
@@ -284,8 +287,8 @@ impl<'a> Screen<'a> {
         self.emulator.rows()
     }
 
-    /// The screen in the styled-text format, its text with a line for each run of styled cells,
-    /// which [`vt`] documents.
+    /// Returns the screen as styled text with one line per run of styled cells. See [`vt`] for
+    /// the format.
     pub fn styled(&self) -> String {
         self.emulator.styled()
     }
@@ -295,7 +298,7 @@ impl<'a> Screen<'a> {
         self.emulator.to_html()
     }
 
-    /// The screen as an SVG image, with its colours, attributes and cursor. [`vt::SvgAnimation`]
+    /// The screen as an SVG image, with its colours, attributes, and cursor. [`vt::SvgAnimation`]
     /// makes an animation of screens one after another.
     pub fn to_svg(&self) -> String {
         self.emulator.to_svg()

@@ -1,10 +1,9 @@
-//! The names terminals' tools give keys: tmux's `send-keys`, kitty's `send-key` and xdotool's
-//! `key`.
+//! Key names for tmux's `send-keys`, kitty's `send-key`, and xdotool's `key`.
 
 use termelon_vt::{Key, Mods};
 
-/// The key as `tmux send-keys` names it, such as `C-a`, `M-Up` or `F5`. A plain character is
-/// `None`, since it goes as literal text (`send-keys -l`), and so is a key tmux has no name for.
+/// Returns a `tmux send-keys` name like `C-a`, `M-Up`, or `F5`. Returns `None` for unnamed keys
+/// and for plain characters sent as literal text with `send-keys -l`.
 pub fn tmux(key: Key, mods: Mods) -> Option<String> {
     let mut prefix = String::new();
     if mods.contains(Mods::CTRL) {
@@ -49,7 +48,7 @@ pub fn tmux(key: Key, mods: Mods) -> Option<String> {
     Some(format!("{prefix}{name}"))
 }
 
-/// The key as `kitten @ send-key` names it, such as `ctrl+a`, `shift+up` or `f5`.
+/// The key as `kitten @ send-key` names it, such as `ctrl+a`, `shift+up`, or `f5`.
 pub fn kitty(key: Key, mods: Mods) -> Option<String> {
     let name = match key {
         Key::Char(' ') => "space".to_owned(),
@@ -81,7 +80,7 @@ pub fn kitty(key: Key, mods: Mods) -> Option<String> {
     ))
 }
 
-/// The key as `xdotool key` names it, an X keysym such as `ctrl+a`, `shift+Up` or `F5`.
+/// The key as `xdotool key` names it, an X keysym such as `ctrl+a`, `shift+Up`, or `F5`.
 pub fn xdotool(key: Key, mods: Mods) -> Option<String> {
     let name = x_keysym(key)?;
     Some(format!(
@@ -90,8 +89,8 @@ pub fn xdotool(key: Key, mods: Mods) -> Option<String> {
     ))
 }
 
-/// The X keysym of a key, without modifiers, such as `a`, `Return` or `Prior`. GTK and wtype name
-/// keys this way too.
+/// Returns the unmodified X keysym. GTK and wtype use the same names. Examples include `a`,
+/// `Return`, and `Prior`.
 pub fn x_keysym(key: Key) -> Option<String> {
     match key {
         Key::Char(c) => Some(keysym(c)),
@@ -118,7 +117,7 @@ pub fn x_keysym(key: Key) -> Option<String> {
     }
 }
 
-/// The modifiers held, as `ctrl`, `alt`, `shift` and `super`.
+/// The modifiers held, as `ctrl`, `alt`, `shift`, and `super`.
 pub fn modifier_names(mods: Mods) -> Vec<&'static str> {
     [
         (Mods::CTRL, "ctrl"),
@@ -169,8 +168,8 @@ fn special(key: Key, names: [&str; 14], function: &str) -> Option<String> {
     Some(names[index].to_owned())
 }
 
-/// The X keysym of a character: ASCII letters and digits are their own names, common punctuation
-/// has a name, and anything else is its Unicode keysym.
+/// Returns the X keysym for a character. ASCII letters and digits name themselves. Common
+/// punctuation has names. Other characters use Unicode keysyms.
 fn keysym(c: char) -> String {
     let named = match c {
         ' ' => "space",

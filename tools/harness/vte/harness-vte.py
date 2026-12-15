@@ -80,7 +80,7 @@ def main():
     def key(name, mask):
         """A key's press and release as GTK would deliver them. GTK's own test helper can't send
         keys to an offscreen window."""
-        # GDK names no keysym for most characters, which come as Unicode keysyms (U00E9).
+        # GDK uses Unicode keysyms like U00E9 for most characters without a named keysym.
         if len(name) > 2 and name[0] == "U" and all(c in "0123456789ABCDEF" for c in name[1:]):
             keyval = Gdk.unicode_to_keyval(int(name[1:], 16))
         else:
@@ -147,7 +147,8 @@ def main():
         if "read" in request:
             html = terminal.get_text_format(Vte.Format.HTML)
             column, row = terminal.get_cursor_position()
-            # Rows count from the start of the buffer, which an erase of the screen moves on.
+            # Row numbers start at the beginning of the buffer. Erasing the screen advances that
+            # position.
             top = int(terminal.get_vadjustment().get_value())
             reply({"html": html, "cursor": [column, row - top], "size": [terminal.get_column_count(), terminal.get_row_count()]})
         elif "send" in request:

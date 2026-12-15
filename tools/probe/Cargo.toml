@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-# The framework, whose terminal the probe opens and draws its scenes with.
+# The probe uses the framework to open the terminal and draw scenes.
 termelon.workspace = true
 
 [dev-dependencies]

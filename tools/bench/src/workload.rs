@@ -100,7 +100,7 @@ pub(crate) fn from_frames(name: &str, mut frames: Vec<Frame>, repaint: bool) -> 
 }
 
 /// Idle animation. A turn waits on its model at 200 by 60, and only the spinner, the highlight over
-/// "Working…" and the status line's timer change, a frame every 100 ms.
+/// "Working…", and the status line's timer change, a frame every 100 ms.
 fn idle(frames: usize) -> (Vec<Frame>, Vec<Frame>) {
     const START_MS: u64 = 12_300;
     let (width, height) = (200, 60);

@@ -1,10 +1,9 @@
 //! Which cells a frame changes, as runs of cells to write.
 //!
-//! A row whose cells are equal in both frames, as a comparison of plain bytes, is skipped, unless
-//! either holds a cluster or an extra, whose table indexes mean nothing across buffers. Otherwise
-//! the row is compared a unit at a time, a wide character and its continuation cells being one
-//! unit, and two changed runs merge when writing the unchanged cells between them costs no more
-//! than moving the cursor over them.
+//! Skip rows that match byte for byte unless either row contains a cluster or an extra. Their
+//! table indices are local to each buffer. Otherwise compare cells one unit at a time. A wide
+//! character and its continuation cells form a single unit. Merge changed runs if rewriting the
+//! gap costs no more than moving the cursor past it.
 
 use crate::buffer::{Buffer, Cell};
 use crate::style::Color;
@@ -35,9 +34,9 @@ pub(crate) enum Before<'a> {
 /// The longest gap of unchanged cells worth writing instead of moving over.
 const MAX_GAP: usize = 8;
 
-/// Appends the changed cells of row `y` of `next` to `runs`, looking only at `columns`, sorted
-/// spans of columns that don't overlap, and at the wide characters, in either frame, that cross
-/// their edges. Runs in two spans stay apart, so cells between them are never written.
+/// Appends the changed cells in row `y` of `next` to `runs`. Compares the sorted, disjoint spans
+/// in `columns` and any wide characters that cross their boundaries in either frame. Runs in
+/// separate spans stay separate to avoid writing cells between them.
 pub(crate) fn diff_row(
     before: Before<'_>,
     next: &Buffer,
@@ -120,8 +119,8 @@ fn unit_changed(
     !(prev.same_cell(before, next, cell) || (bare.is_some() && bare == next.bare_background(cell)))
 }
 
-/// Adds the cells `start..end` of row `y` to the runs from `first`, joining the last run when
-/// they touch it.
+/// Appends cells `start..end` of row `y` to the runs starting at `first`. Extends the last run if
+/// the cells are adjacent to it.
 fn push(runs: &mut Vec<Run>, first: usize, y: usize, start: usize, end: usize) {
     if runs.len() > first
         && let Some(last) = runs.last_mut()
@@ -133,8 +132,8 @@ fn push(runs: &mut Vec<Run>, first: usize, y: usize, start: usize, end: usize) {
     runs.push(Run { row: y, start, end });
 }
 
-/// Joins the runs from `first`, all in one row, where writing the cells between two of them costs
-/// no more than moving the cursor over them.
+/// Merges runs in one row starting at `first` if rewriting the gaps costs no more than moving the
+/// cursor past them.
 fn merge_gaps(next: &Buffer, row: &[Cell], runs: &mut Vec<Run>, first: usize) {
     let mut kept = first;
     for i in first..runs.len() {
@@ -198,7 +197,7 @@ pub(crate) fn digits(n: usize) -> usize {
     digits
 }
 
-/// A shift of whole rows that the terminal can do itself, with a scroll region.
+/// A shift of whole rows that the terminal can perform inside a scroll region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Scroll {
     /// The region's first row, counted inside the buffer's area.
@@ -226,8 +225,8 @@ impl Scroll {
     }
 }
 
-/// The bytes scrolling takes, for the region, the cursor's move into it, the scroll, the region's
-/// reset and the cursor's move after it.
+/// Estimated byte cost of setting a scroll region, moving the cursor into it, scrolling,
+/// resetting the region, and moving the cursor again.
 const SCROLL_COST: usize = 22;
 
 /// The rows a scroll region needs, since terminals ignore a region of one row.
@@ -245,13 +244,16 @@ pub(crate) struct ScrollScratch {
     drawn: Vec<usize>,
 }
 
-/// The scroll that saves the most bytes, if any does, when more than half of the rows changed.
+/// Finds the scroll that saves the most bytes if more than half the rows changed. Returns `None`
+/// if no scroll saves bytes.
 ///
-/// Each row is hashed in both frames. The hashes only choose the scroll, since the rows are then
-/// compared cell by cell, so a collision costs bytes and never misdraws. For each shift, a run of rows that match once shifted makes
-/// a region, and the cost of the frame with that scroll is the scroll's bytes, the rows that
-/// still differ outside the region, and the rows the scroll brings in blank. A row's cost is
-/// estimated as its cells that aren't blank, plus a move.
+/// Hash every row in both frames. For each shift, a run of matching hashes identifies a possible
+/// scroll region. Estimate the cost of scrolling and redrawing both the rows that still differ
+/// outside the region and the blank rows exposed by the scroll. Count one move per row plus its
+/// nonblank cells.
+///
+/// Hashes only select a scroll. The diff still compares cells, so a collision can cost bytes but
+/// won't change the result.
 pub(crate) fn detect_scroll(
     prev: &Buffer,
     next: &Buffer,
@@ -349,13 +351,12 @@ fn matching_runs<'a>(a: &'a [u64], b: &'a [u64]) -> impl Iterator<Item = (usize,
     })
 }
 
-/// Of the scrolls widgets noted in `next` ([`Buffer::note_scroll`]), the one that saves the most
-/// bytes, if any does.
+/// Selects the most economical scroll reported by widgets through [`Buffer::note_scroll`] on
+/// `next`. Ignores hints that wouldn't save bytes even if they describe some rows correctly.
 ///
-/// A row's cost is what the diff would write for it, the cells of its runs and a move for each,
-/// against the same row of `prev` without a scroll, and against the row the scroll brings there,
-/// or a blank one, with it. So a note that's wrong, or right for only some of its rows, is taken
-/// only when it still saves bytes.
+/// For each run, count its cells and one cursor move. Without scrolling, compare each row with
+/// the same row of `prev`. With scrolling, compare it with the row that would move there or a
+/// blank row if the scroll exposes one.
 pub(crate) fn noted_scroll(
     prev: &Buffer,
     next: &Buffer,

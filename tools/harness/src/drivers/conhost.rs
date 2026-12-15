@@ -1,11 +1,11 @@
 //! conhost, the console window of Windows, driven and read back through the console API.
 //!
-//! The program runs under `harness-console launch` in a new console (`CREATE_NEW_CONSOLE`),
-//! which sets the console's buffer and window to the size asked for first. A second
-//! `harness-console`, attached to that console with `AttachConsole`, reads its window with
-//! `ReadConsoleOutputW` and types with `WriteConsoleInputW`. Where Windows Terminal is the default
-//! terminal, a new console opens in it rather than in conhost, unless the console's delegation
-//! (`HKCU\Console\%%Startup`) names conhost.
+//! `harness-console launch` starts in a new console (`CREATE_NEW_CONSOLE`). It sets the buffer
+//! and window size before running the program. A second helper uses `AttachConsole` to connect,
+//! `ReadConsoleOutputW` to read the window, and `WriteConsoleInputW` to type.
+//!
+//! When Windows Terminal is the default, new consoles open there unless `HKCU\Console\%%Startup`
+//! delegates to conhost.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};

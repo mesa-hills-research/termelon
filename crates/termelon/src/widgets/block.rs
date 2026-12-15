@@ -1,4 +1,4 @@
-//! The [`Block`] widget, its [`Borders`], [`BorderSet`]s and [`Padding`].
+//! The [`Block`] widget, its [`Borders`], [`BorderSet`]s, and [`Padding`].
 
 use crate::buffer::Buffer;
 use crate::flags::flags;
@@ -37,10 +37,10 @@ impl Borders {
     pub const ALL: Self = Self::all();
 }
 
-/// The symbols a [`Block`] draws its border with, one for each corner and side.
+/// Border symbols for each corner and side of a [`Block`].
 ///
-/// The fields are ratatui's `symbols::border::Set`, so a program can read them to draw boxes of
-/// its own, or build a set field by field.
+/// The fields match ratatui's `symbols::border::Set`. Read them to draw a custom box or set
+/// them individually to create a border.
 ///
 /// ```
 /// use termelon::widgets::BorderSet;
@@ -85,11 +85,11 @@ impl BorderSet {
     pub const THICK: Self = Self::lines(["┏", "┓", "┗", "┛"], "┃", "━");
     /// Double lines, `╔═╗`.
     pub const DOUBLE: Self = Self::lines(["╔", "╗", "╚", "╝"], "║", "═");
-    /// Plus signs, bars and dashes, `+-+`, for fonts without box drawing.
+    /// Plus signs, bars, and dashes (`+-+`) for fonts without box drawing characters.
     pub const ASCII: Self = Self::lines(["+", "+", "+", "+"], "|", "-");
 
-    /// The set with `corners` (top left, top right, bottom left, bottom right) and the same
-    /// symbol on both sides of each direction.
+    /// Sets the top left, top right, bottom left, and bottom right corners in that order.
+    /// Opposite sides share a symbol.
     const fn lines(
         corners: [&'static str; 4],
         vertical: &'static str,
@@ -141,7 +141,7 @@ impl Padding {
     /// No padding.
     pub const ZERO: Self = Self::new(0, 0, 0, 0);
 
-    /// Padding of `left`, `right`, `top` and `bottom` cells.
+    /// Padding of `left`, `right`, `top`, and `bottom` cells.
     pub const fn new(left: u16, right: u16, top: u16, bottom: u16) -> Self {
         Self {
             left,
@@ -182,14 +182,15 @@ pub enum TitlePosition {
     Bottom,
 }
 
-/// A box drawn around an area, with borders, titles on them, a background style and padding.
+/// A box with borders, titles, a background style, and padding.
 ///
-/// The builder is ratatui's. The block fills its area with its style, draws the sides it has
-/// with the [`BorderSet`] in the border style, then writes its titles on the top and bottom rows.
-/// A title sits after the left border, or in the middle or at the right as its own alignment or
-/// [`title_alignment`](Self::title_alignment) says. Titles at the same place are drawn one after
-/// another with a space between them, and a title too long for the row is cut. [`inner`](Self::inner)
-/// gives the area left inside, for what the block holds.
+/// The builder matches ratatui's. A block applies its style to the whole area and draws the
+/// enabled borders with the [`BorderSet`] and border style. It then places titles on the top
+/// and bottom rows. [`inner`](Self::inner) returns the area left for the contents.
+///
+/// A title can start just inside the left border, sit in the centre, or align to the right. Its
+/// own alignment takes precedence over [`title_alignment`](Self::title_alignment). Titles in
+/// the same position have a space between them. Long titles are clipped to the row.
 ///
 /// ```
 /// use termelon::buffer::Buffer;
@@ -229,7 +230,7 @@ pub struct Block<'a> {
 }
 
 impl<'a> Block<'a> {
-    /// A block with no borders, titles or padding.
+    /// A block with no borders, titles, or padding.
     pub const fn new() -> Self {
         Self {
             titles: Vec::new(),
@@ -300,8 +301,7 @@ impl<'a> Block<'a> {
         self
     }
 
-    /// The block with `style` over its whole area, under the borders and titles and whatever is
-    /// drawn inside.
+    /// Applies `style` to the whole block beneath the borders, titles, and contents.
     #[must_use]
     pub fn style<S: Into<Style>>(mut self, style: S) -> Self {
         self.style = style.into();
@@ -329,7 +329,7 @@ impl<'a> Block<'a> {
         self
     }
 
-    /// The area inside the block drawn over `area`, without its borders, the rows its titles take
+    /// The area inside the block drawn over `area`, without its borders, the rows its titles take,
     /// and its padding. A title row counts even on a side with no border.
     #[must_use]
     pub fn inner(&self, area: Rect) -> Rect {

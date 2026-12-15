@@ -1,9 +1,11 @@
 //! Ghostty on macOS, read back with its `write_screen_file` action.
 //!
-//! The driver binds `write_screen_file:copy` to Ctrl+Shift+F12, which writes the screen to a file
-//! and puts the file's path on the clipboard, presses it through System Events, and reads the path
-//! with `pbpaste`. Keys go through System Events too, which needs Accessibility for `osascript`
-//! (granted on GitHub's macOS runners). The readback is text only.
+//! The driver binds `write_screen_file:copy` to Ctrl+Shift+F12. The action saves the screen to a
+//! file and puts its path on the clipboard. The driver reads the path with `pbpaste`. The
+//! readback contains text only.
+//!
+//! System Events sends this shortcut and other keystrokes. `osascript` needs Accessibility
+//! permission. GitHub's macOS runners grant it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};

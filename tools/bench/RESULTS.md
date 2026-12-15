@@ -1,48 +1,56 @@
 # termelon against ratatui 0.30 and crossterm 0.29
 
-termelon's buffer and encoder against the baseline stack, on the workloads of
-[BASELINE.md](BASELINE.md), played interleaved in the same run. `termelon` has scroll detection off,
-as `Terminal` does today, and `termelon-scroll` has it on. Both encode for a terminal that erases
-with the pen's background (`bce`), as every terminal of the known-terminal table does but tmux and
-GNU screen. Rows ending in `-rec` replay frames recorded from Arko.
+This run compared Termelon's buffer and encoder with the baseline stack. The stacks took turns
+running the workloads in [BASELINE.md](BASELINE.md). Rows ending in `-rec` replay frames recorded
+from Arko.
+
+Scroll detection is off in `termelon` (the `Terminal` default) and on in `termelon-scroll`.
+Both stacks assume the terminal erases with the pen's background colour (`bce`). Every terminal
+in the table of known terminals supports this except tmux and GNU screen.
 
 ## Against the targets
 
-The targets are the project's goals for its output layer, judged against ratatui's figures in this run, not
-the VM's in BASELINE.md. Figures are medians of 10 repeats.
+The targets for Termelon's output layer use ratatui's results from this run as the baseline rather
+than the VM results in BASELINE.md. The benchmark pools frames from 10 repeats and reports median
+times and mean bytes and allocations per frame.
 
 | Target | Result | Met |
 |---|---|---|
 | Diff and encode, idle animation frame, under 0.2 of the baseline and 30 µs | 5.3 µs against 79.7 (0.07) recorded, 5.9 against 79.4 generated | Yes |
-| The same with a partial frame, under 5 µs | Not in the bench, which has no regions. About 1 µs on a generated 200 by 60 screen | Not measured here |
+| The same with a partial frame, under 5 µs | About 1 µs on a generated 200 by 60 screen. This benchmark doesn't support regions. | Not measured here |
 | Diff and encode, streaming frame, under 0.5 of the baseline | 2.6 µs against 32.4 (0.08) recorded, 4.1 (0.13) with scroll detection | Yes |
 | Bytes, streaming frame with scroll detection, under 0.2 of the baseline | 126 against 1,362 (0.09) recorded, 91 against 666 (0.14) generated | Yes |
 | Diff and encode, full redraw, under 0.7 of the baseline and 2 ms | 178 µs against 554 (0.32) recorded, 1.32 ms against 2.96 (0.45) generated | Yes |
 | Bytes, full redraw, under 0.85 of the baseline | 6,579 against 35,889 (0.18) recorded, 587,344 against 981,686 (0.60) generated | Yes |
-| Bytes per Arko animation frame, under 0.8 of today's 200 | 158.5 against 220.1 (0.72) | Yes |
-| Allocations per frame once warm (diff and encode) | 0 in every recorded workload. In the generated idle and scrolling ones, one frame allocates 2,960 bytes, the second of the two buffers drawing for the first time, since each workload warms up with one frame | Yes |
+| Bytes per Arko animation frame, under 0.8 of Arko's current 200 bytes | 158.5 against 220.1 (0.72) | Yes |
+| Allocations per frame once warm (diff and encode) | 0 in every recorded workload. One frame allocates 2,960 bytes in each of the generated idle and scrolling workloads. A single warm-up frame uses only the first buffer, so the second allocates on first use. | Yes |
 | Memory per cell, 16 bytes | 16, checked at compile time | Yes |
 
-The targets for Arko's whole frame after the port, key to bytes, pastes and the startup probe need
-the port and the terminal, and aren't measured here. The hand-off to the writer thread isn't in the
-bench.
+Several targets require running a port of Arko in a terminal. This benchmark excludes those
+measurements (whole frame, key to bytes, pastes, and the startup probe) and the handoff to the
+writer thread.
 
 ## What the numbers say
 
-- An unchanged row costs a comparison of plain bytes, so an idle or typing frame costs 2 to 6 µs
-  whatever the screen holds, where ratatui's diff costs the screen (about 80 µs at 200 by 60).
-- Arko paints its theme's background on every cell. A full redraw clears the screen in that
-  background and writes only the cells that differ from it, and a row that ends in spaces of one
-  background ends with `CSI K`, so a recorded full redraw writes 0.18 of ratatui's bytes. A
-  terminal whose erase leaves the default background (tmux, GNU screen, or one the table doesn't
-  know) gets those spaces written, as ratatui writes them, at about 0.96 of its bytes.
-- Scroll detection takes recorded streaming from 632 bytes a frame to 126, and recorded paging
-  from 1,786 to 842, for 1.5 to 3 µs a frame of hashing rows. On the generated paging, where pages
-  share fewer rows, it costs 22 µs a frame and saves 3% of the bytes.
-- Building the buffer costs 1.3 to 1.5 times ratatui's, and 2.3 times in the generated full redraw,
-  where every cell has its own colours. The ratatui stack copies cells into ratatui's buffer field
-  by field, and the termelon stack writes them through `set_string` and `cell_mut`, the API a
-  program uses, which measures text and keeps wide characters whole. No target covers it.
+Termelon can skip an unchanged row after a byte comparison. An idle or typing frame takes 2 to 6 µs
+regardless of what's on screen. The time ratatui takes to diff a frame depends on the screen size
+(about 80 µs at 200 by 60).
+
+Arko paints its theme's background on every cell. On a full redraw Termelon clears the screen to
+that colour and writes only the cells that differ. It uses `CSI K` for trailing spaces with the
+same background. A recorded full redraw takes 18% as many bytes as ratatui's. On tmux, GNU screen,
+and unknown terminals, Termelon assumes that erasing restores the default background. It writes
+the spaces explicitly as ratatui does, for about 96% of ratatui's byte count.
+
+Scroll detection spends 1.5 to 3 µs per frame hashing rows in the recordings. It cuts output from
+632 to 126 bytes per frame for streaming and from 1,786 to 842 for paging. The generated pages
+share fewer rows. Scroll detection there costs 22 µs per frame and saves 3% of the bytes.
+
+Filling the buffer takes Termelon 1.3 to 1.5 times as long as ratatui. The ratio rises to 2.3 for
+the generated full redraw. Each cell has its own colours in this case. The ratatui stack copies cells
+into the buffer field by field. The Termelon stack calls `set_string` and `cell_mut` just as an
+application would. This API measures text and keeps wide characters intact. The benchmark has no
+target for buffer fill time.
 
 ## The run
 
@@ -118,12 +126,13 @@ The columns are those of BASELINE.md.
 
 ## Machine and toolchain
 
-- A whole AMD Ryzen 7 9800X3D machine with 16 threads and 61 GB, rented for benchmarks with no
-  other tenant. The bench ran on one core (`taskset -c 3`).
-- Load average 4.06 5.77 3.99 before the run, as another job had just ended, and 3.58 5.61 3.96
-  after. ratatui's figures in this run are within 1% of those of a run at a load of 2.5, but its
-  generated full redraw, which varied between 2.9 and 6.0 ms from run to run.
-- rustc 1.97.1, the workspace's release profile, and the crate versions of BASELINE.md.
+- The benchmark ran on one core (`taskset -c 3`) of an AMD Ryzen 7 9800X3D with 16 threads and
+  61 GB of memory. The machine was rented exclusively for benchmarks.
+- Another job had just ended. The load averages were 4.06 5.77 3.99 before the run and
+  3.58 5.61 3.96 afterwards. Except for the generated full redraw, ratatui's figures were within
+  1% of those from a run at a load of 2.5. The generated full redraw varied between 2.9 and 6.0 ms
+  across runs.
+- The build used rustc 1.97.1, the workspace's release profile, and the crate versions in BASELINE.md.
 
 ## Command
 
@@ -132,4 +141,4 @@ cargo build --release -p bench
 taskset -c 3 target/release/bench --repeat 10 --recordings DIR
 ```
 
-`DIR` holds the recordings BASELINE.md describes. The stacks take turns within each repeat.
+`DIR` holds the recordings described in BASELINE.md. The stacks take turns within each repeat.

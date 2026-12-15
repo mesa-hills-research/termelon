@@ -45,8 +45,8 @@ fn words(key: u64, from: u64, count: u64) -> String {
         .join(" ")
 }
 
-/// Wraps source lines at `width`, each row with the byte of the item's text it starts at. The
-/// text is the lines joined with newlines, and an empty line is a blank row.
+/// Wraps the source lines at `width` and records each row's starting byte offset within the item.
+/// Newlines separate the lines and an empty line takes one blank row.
 fn wrap(lines: &[String], width: usize) -> Vec<(usize, String)> {
     let mut rows = Vec::new();
     let mut base = 0;
@@ -282,8 +282,8 @@ impl Session {
     }
 }
 
-/// Nothing that happens off screen changes the screen or writes a byte: replies streaming at
-/// the end, items coming above and below, items above growing, and idle measuring.
+/// Off-screen changes shouldn't move the screen or write any bytes. Check streaming replies at
+/// the end, insertions above and below the viewport, growth above it, and idle measurement.
 #[test]
 fn nothing_off_screen_moves_the_screen() {
     for seed in 1..=3 {
@@ -474,8 +474,8 @@ fn following_keeps_the_last_line_on_the_last_row() {
     }
 }
 
-/// A turn of a coding agent, as a feed sees it: a status line of three rows that comes and goes,
-/// and replies that stream and now and then get shorter as their markup closes.
+/// Simulates turns of a coding agent. A three-row status line appears and disappears. Replies
+/// stream in and sometimes get shorter when their markup closes.
 #[expect(
     clippy::unwrap_used,
     reason = "a helper of tests, which fail on an error"
@@ -491,7 +491,7 @@ fn agent_turns(
     let mut spins = 0;
     for step in 0..steps {
         match (working, rng.below(10)) {
-            // The status line goes as the reply starts, or as a tool's call shows.
+            // Hide the status line when a reply starts or a tool call appears.
             (Some(key), 0..=2) => {
                 s.remove(key);
                 working = None;
@@ -518,7 +518,7 @@ fn agent_turns(
                     });
                 }
             }
-            // A marker closes, and the reply wraps shorter.
+            // Closing a marker shortens the wrapped reply.
             (None, 7) => {
                 if let Some(key) = reply {
                     s.change(key, Change::Reflowed, |lines| {
@@ -549,8 +549,8 @@ fn assert_nothing_moved_down(before: &[String], after: &[String], at: &str) {
     }
 }
 
-/// With blank rows allowed below the end, following never moves a row down, with a status line
-/// coming and going and replies getting shorter.
+/// With room for blank rows, following keeps rows from moving down even as a status line appears
+/// and disappears and replies shrink.
 #[test]
 fn following_with_blank_rows_never_moves_a_row_down() {
     let mut rng = Rng::new(13);

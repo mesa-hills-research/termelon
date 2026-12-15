@@ -1,8 +1,8 @@
 //! Workloads that compare the framework's output layer with ratatui and crossterm.
 //!
-//! Each workload is a sequence of frames. A stack draws them into memory, and the command reports
-//! what each frame cost to build, to diff and to encode, how many bytes it wrote, and how many
-//! allocations it made. `bench --help` says how to run it.
+//! Each terminal stack draws a sequence of frames in memory. The benchmark measures the time to
+//! build, diff, and encode each frame. It also counts output bytes and allocations. Run
+//! `bench --help` for options.
 
 mod alloc;
 mod content;

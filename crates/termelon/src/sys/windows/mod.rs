@@ -1,6 +1,5 @@
-//! The console on Windows. Its modes and code pages, saved and restored, the reader thread, which
-//! waits on the console's input and a wake event and reads input records, and the screen that puts
-//! them together with the writer.
+//! Windows console support. Saves and restores modes and code pages. The reader thread waits on
+//! console input and a wake event. The screen coordinates the reader and writer.
 //!
 //! The calls into the console API are in `console`, the only unsafe code on Windows. Everything
 //! around them works through the [`Console`] and [`Input`] traits, so it builds and is tested on
@@ -100,12 +99,12 @@ pub(crate) const READ_RECORDS: usize = 64;
 /// How the console delivers keys.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum InputMode {
-    /// Key records, which keep what a byte encoding loses (Shift+Enter, releases, Alt Gr).
+    /// Key records preserve Shift+Enter, key releases, and Alt Gr where byte encodings lose them.
     #[default]
     Records,
-    /// Bytes as a terminal sends them (`ENABLE_VIRTUAL_TERMINAL_INPUT`), each in the character of a
-    /// key record, so replies to queries, the kitty keyboard protocol and bracketed paste decode
-    /// as on Unix.
+    /// Terminal bytes (`ENABLE_VIRTUAL_TERMINAL_INPUT`). Each byte arrives in a key record's
+    /// character field. Query replies, kitty keyboard sequences, and bracketed pastes decode as
+    /// on Unix.
     Vt,
 }
 
@@ -229,7 +228,7 @@ impl<U: WriteUnits> Write for Utf16Writer<U> {
 /// The screen whose console a console control event gives back, when it's asked to.
 static CONSOLE_EVENTS: Mutex<Option<Arc<RestoreHandle>>> = Mutex::new(None);
 
-/// Makes a console control event (Ctrl+Break, the console closing, logoff or shutdown) give back
+/// Makes a console control event (Ctrl+Break, the console closing, logoff, or shutdown) give back
 /// the console `handle` has, from now on.
 pub(crate) fn restore_on_console_events(handle: &Arc<RestoreHandle>) -> io::Result<()> {
     *lock(&CONSOLE_EVENTS) = Some(handle.clone());
@@ -265,9 +264,8 @@ fn install_console_handler() -> io::Result<()> {
     Ok(())
 }
 
-/// What the system calls on a console control event, on a thread of its own. It gives the
-/// terminal back, waiting a second at most, and returns false, so the system goes on to end the
-/// process as it does without a handler.
+/// Handles console control events on a system thread. Waits up to a second to restore the
+/// terminal and returns false to let Windows end the process as usual.
 pub(crate) extern "system" fn on_console_event(_event: u32) -> i32 {
     if let Some(handle) =
         try_lock_for(&CONSOLE_EVENTS, LOCK_WAIT).and_then(|current| current.clone())

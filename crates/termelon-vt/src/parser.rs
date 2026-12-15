@@ -1,16 +1,18 @@
 //! A byte parser in the shape of Paul Williams' VT500 state machine.
 //!
-//! It decodes UTF-8 in the ground state and splits everything else into escape sequences, control
-//! sequences with their private marker, parameters and intermediates, and the string sequences (OSC,
-//! DCS, APC, PM and SOS). It holds at most [`MAX_PARAMS`] parameters, [`MAX_INTERMEDIATES`]
-//! intermediates and [`MAX_STRING`] bytes of a string. A sequence that goes past a bound is consumed
-//! to its end and reported as invalid, so the parser's memory stays bounded on any input.
+//! In the ground state the parser decodes UTF-8. It also recognises escape sequences, control
+//! sequences with a private marker, parameters, and intermediates, and string sequences (OSC,
+//! DCS, APC, PM, and SOS).
+//!
+//! The parser stores at most [`MAX_PARAMS`] parameters, [`MAX_INTERMEDIATES`] intermediates, and
+//! [`MAX_STRING`] bytes per string. If a sequence exceeds a limit, the parser consumes it to the
+//! end and reports it as invalid. Memory use stays bounded for any input.
 
 /// The most parameters a control sequence holds, sub-parameters included.
 pub(crate) const MAX_PARAMS: usize = 32;
 /// The most intermediate bytes a sequence holds.
 pub(crate) const MAX_INTERMEDIATES: usize = 2;
-/// The most bytes of an OSC, DCS, APC, PM or SOS string.
+/// The most bytes of an OSC, DCS, APC, PM, or SOS string.
 pub(crate) const MAX_STRING: usize = 64 * 1024;
 /// The most bytes of a sequence kept for an error report.
 const MAX_RAW: usize = 256;
@@ -110,10 +112,10 @@ impl<'a> Iterator for Groups<'a> {
     }
 }
 
-/// A control sequence, `CSI` with its private marker, parameters, intermediates and final byte.
+/// A control sequence, `CSI` with its private marker, parameters, intermediates, and final byte.
 #[derive(Debug)]
 pub(crate) struct Csi<'a> {
-    /// `?`, `>`, `<` or `=`, when the sequence starts with one.
+    /// `?`, `>`, `<`, or `=`, when the sequence starts with one.
     pub(crate) private: Option<u8>,
     pub(crate) params: &'a Params,
     pub(crate) intermediates: &'a [u8],
@@ -159,15 +161,14 @@ pub(crate) trait Perform {
     fn osc_dispatch(&mut self, data: &[u8], terminator: Terminator, raw: &[u8]);
     /// A device control string.
     fn dcs_dispatch(&mut self, dcs: &Dcs<'_>, raw: &[u8]);
-    /// An APC, PM or SOS string.
+    /// An APC, PM, or SOS string.
     fn string_dispatch(&mut self, kind: StringKind, data: &[u8], raw: &[u8]);
     /// A single shift 3 (`ESC O`) and the byte after it.
     fn ss3_dispatch(&mut self, byte: u8, raw: &[u8]);
     /// The Linux console's palette commands, `ESC ] P` (or `ESC P`) with seven hex digits, and
     /// `ESC ] R`, which resets the palette.
     fn palette_dispatch(&mut self, digits: Option<&[u8]>, raw: &[u8]);
-    /// Bytes that form no valid sequence: invalid UTF-8, a sequence with a byte it can't hold, or
-    /// one past the parser's bounds.
+    /// Invalid UTF-8 or a sequence that contains an invalid byte or exceeds a parser limit.
     fn invalid(&mut self, raw: &[u8]);
 }
 
@@ -561,7 +562,7 @@ impl Parser {
         self.state = State::DcsPassthrough;
     }
 
-    /// A byte inside an OSC, DCS, APC, PM or SOS string.
+    /// A byte inside an OSC, DCS, APC, PM, or SOS string.
     fn string_byte(&mut self, perform: &mut impl Perform, byte: u8) {
         match byte {
             CAN | SUB => {
@@ -675,7 +676,7 @@ impl Parser {
     }
 }
 
-/// A UTF-8 decoder that checks each byte as it comes, so it rejects overlong forms, surrogates and
+/// A UTF-8 decoder that checks each byte as it comes, so it rejects overlong forms, surrogates, and
 /// values past U+10FFFF at the first byte that shows them.
 #[derive(Clone, Debug, Default)]
 struct Utf8 {

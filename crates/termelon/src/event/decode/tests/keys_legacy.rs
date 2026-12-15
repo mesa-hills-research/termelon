@@ -1,4 +1,4 @@
-//! Keys in the legacy encodings, from xterm's control sequences document, the Linux console and
+//! Keys in the legacy encodings, from xterm's control sequences document, the Linux console, and
 //! xterm's modifyOtherKeys.
 
 use super::*;

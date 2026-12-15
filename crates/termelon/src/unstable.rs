@@ -1,5 +1,5 @@
-//! The encoder on its own, behind the `unstable-encoder` feature, so the bench can measure it
-//! against other stacks. It may change in any release.
+//! The `unstable-encoder` feature exposes the encoder for benchmarks against other stacks. This
+//! API may change in any release.
 
 use crate::buffer::Buffer;
 use crate::caps::Capabilities;
@@ -16,8 +16,8 @@ impl Encoder {
         Self(encode::Encoder::new())
     }
 
-    /// Appends to `out` the packet that takes the terminal from `prev` to `next`, with the cursor
-    /// where `cursor` says, or hidden.
+    /// Appends a packet to `out` to change the display from `prev` to `next`. Sets the cursor as
+    /// requested or hides it for `None`.
     pub fn encode(
         &mut self,
         prev: &Buffer,

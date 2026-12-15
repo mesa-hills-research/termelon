@@ -1,4 +1,4 @@
-//! The emulator: the screens, the cursor, the pen and the modes, driven by the parser.
+//! The parser drives the emulator's screens, cursor, pen, and modes.
 
 mod csi;
 mod keys;
@@ -56,7 +56,7 @@ pub(crate) enum MouseTracking {
     Off,
     /// Mode 9, presses only.
     X10,
-    /// Mode 1000, presses, releases and the wheel.
+    /// Mode 1000, presses, releases, and the wheel.
     Normal,
     /// Mode 1002, with drags.
     Button,
@@ -81,7 +81,7 @@ const KNOWN_MODES: [u16; 18] = [
     1, 6, 7, 9, 12, 25, 47, 1000, 1002, 1003, 1004, 1006, 1047, 1048, 1049, 2004, 2026, 2027,
 ];
 
-/// The kitty keyboard flags of one screen: a stack, and the flags in force when it's empty.
+/// The kitty keyboard stack for one screen and the flags to use when the stack is empty.
 #[derive(Clone, Debug, Default)]
 struct KittyFlags {
     stack: Vec<u8>,
@@ -158,7 +158,7 @@ impl Screen {
 
 /// A terminal emulator for tests.
 ///
-/// Feed it the bytes a program writes, then read the screen, the cursor, the events and the
+/// Feed it the bytes a program writes, then read the screen, the cursor, the events, and the
 /// answers the terminal would send back. It plays the terminal its [`Profile`] describes.
 ///
 /// ```
@@ -169,7 +169,7 @@ impl Screen {
 /// assert_eq!(term.row_text(1).as_deref(), Some("  hi"));
 /// assert!(term.cell(2, 1).unwrap().style().bold);
 ///
-/// // Strict mode, the default, refuses what it doesn't know.
+/// // Strict mode rejects unknown sequences by default.
 /// assert!(term.feed(b"\x1b[?9999h").is_err());
 /// ```
 #[derive(Debug)]
@@ -325,7 +325,7 @@ impl Emulator {
         std::mem::take(&mut self.events)
     }
 
-    /// The bytes the terminal sent back so far: its answers to queries.
+    /// Returns the bytes sent in reply to queries so far.
     pub fn output(&self) -> &[u8] {
         &self.output
     }
@@ -340,8 +340,8 @@ impl Emulator {
         (self.cols, self.rows)
     }
 
-    /// Changes the size, as a terminal window does. Both screens keep their top-left content, the
-    /// scroll region becomes the whole screen, and the cursor stays inside. A size of 0 counts as 1.
+    /// Resizes both screens and preserves the content at the top left. Resets the scroll region
+    /// to the whole screen and keeps the cursor inside. A dimension of 0 counts as 1.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let (cols, rows) = (cols.max(1), rows.max(1));
         self.main.grid.resize(cols, rows);
@@ -469,7 +469,7 @@ impl Emulator {
         &self.clipboard
     }
 
-    /// The width rules in force: the profile's, joining clusters while mode 2027 is set.
+    /// Returns the profile's width rules with cluster joining enabled while mode 2027 is set.
     pub fn width_rules(&self) -> WidthRules {
         let mut rules = self.profile.width;
         if self.graphemes {
@@ -836,7 +836,7 @@ impl Emulator {
         }
     }
 
-    /// RIS, a full reset. The title, the colours OSC 10 and 11 set (as in VTE) and what's been
+    /// RIS, a full reset. The title, the colours OSC 10 and 11 set (as in VTE), and what's been
     /// recorded stay.
     fn full_reset(&mut self) {
         let fresh = Emulator::with_profile(self.profile.clone(), self.cols, self.rows);

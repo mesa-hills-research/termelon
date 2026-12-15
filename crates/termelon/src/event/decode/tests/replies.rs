@@ -1,4 +1,4 @@
-//! Replies to the probe's queries, focus reports and the colour scheme reports.
+//! Replies to the probe's queries, focus reports, and the colour scheme reports.
 
 use super::*;
 use crate::event::Scheme;
@@ -375,7 +375,7 @@ fn replies_split_across_reads_decode_whole() {
         decoder.flush_pending(&mut out);
         assert_eq!(out, expected, "split at {split}");
     }
-    // After each of the three ESCs that start a reply, and after `ESC ]`, `ESC P` and `ESC [`.
+    // After each of the three ESCs that start a reply, and after `ESC ]`, `ESC P`, and `ESC [`.
     assert_eq!(pending, 6);
 }
 

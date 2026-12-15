@@ -124,16 +124,17 @@ impl Run {
     }
 }
 
-/// Adds the rows of at most `max` cells that `pieces`, a line's, wrap into to `rows`. An empty
-/// line, and one that is only spaces when `trim` drops them, gives one empty row. A `max` of 0
-/// gives none.
+/// Wraps `pieces` and appends the resulting rows to `rows`. Each row holds at most `max` cells.
+/// An empty line or a line of spaces removed by `trim` yields one empty row. A `max` of 0 yields
+/// none.
 ///
-/// The row being built, the spaces after it and the word after those grow a piece at a time. A
-/// word joins the row with the spaces before it once a space ends it, or once it can't fit on a
-/// row of its own. The row is finished when it's full, when what waits to join it leaves no cell
-/// for the next piece (ratatui's rule), or when the next piece, a wide one, would take the row
-/// past `max` with what it keeps of that. The last rule is the one ratatui lacks, where a wide
-/// character can overflow its row by a cell.
+/// Build the row, the spaces after it, and the next word one piece at a time. Append the word and
+/// its leading spaces once a space ends the word or the word can no longer fit on a row by
+/// itself.
+///
+/// Like ratatui, finish the row when it's full or the pending spaces and word leave no room for
+/// the next piece. Also break before a wide character if keeping it would exceed `max` after
+/// trimming. Without that check ratatui can overflow a row by one cell.
 pub(crate) fn word_rows(pieces: &[Piece<'_>], max: u16, trim: bool, rows: &mut Vec<Row>) {
     let max = usize::from(max);
     if max == 0 {
@@ -216,8 +217,8 @@ pub(crate) fn word_rows(pieces: &[Piece<'_>], max: u16, trim: bool, rows: &mut V
     }
 }
 
-/// The one row of at most `max` cells that `pieces`, a line's, show without wrapping, after the
-/// first `skip` cells. A wide character that `skip` would cut is shown whole.
+/// Returns up to `max` cells of the line without wrapping. Skips the first `skip` cells but keeps
+/// a wide character whole if the skip would split it.
 pub(crate) fn truncated_row(pieces: &[Piece<'_>], max: u16, skip: u16) -> Row {
     let max = usize::from(max);
     let mut skip = usize::from(skip);
@@ -268,19 +269,23 @@ fn row_spans<'a>(line: &'a Line<'_>, row: &[Piece<'a>]) -> Vec<Span<'a>> {
     spans
 }
 
-/// Breaks `line` into rows of at most `width` cells between words, measuring clusters with the
-/// current [`width_profile`](super::width_profile), as a paragraph with
-/// [`Wrap`](crate::widgets::Wrap) does.
+/// Wraps `line` between words at a maximum of `width` cells per row. Like a paragraph with
+/// [`Wrap`](crate::widgets::Wrap), it measures clusters with the current
+/// [`width_profile`](super::width_profile).
 ///
-/// Each row is a line with the input's style and alignment. Its spans borrow the input's text and
-/// keep their styles, so a span that crosses a break goes on in its style on the next row.
-/// Whitespace separates words, a zero-width space included and a no-break space not. A row breaks
-/// inside a word only when the word doesn't fit on a row of its own, counting the spaces before
-/// it unless `trim` drops them, and never inside a grapheme cluster. Spaces at a break are dropped
-/// as far as the row had room for them, and the rest start the next row. `trim` drops the spaces
-/// that start a row as well, but the last row keeps the spaces after its last word. Clusters that
-/// hold a control character, or that are wider than `width`, are left out. An empty line gives one
-/// empty row, and a `width` of 0 gives none.
+/// Each row inherits the line's style and alignment. Spans borrow the input text and retain their
+/// styles across line breaks.
+///
+/// Whitespace separates words. This includes zero-width spaces but not no-break spaces. A word
+/// breaks only if it can't fit on a row by itself. Leading spaces count unless `trim` removes
+/// them. Grapheme clusters never split.
+///
+/// At a break, discard as many spaces as would fit on the row. The rest start the next row.
+/// `trim` also drops spaces at the start of a row. Spaces after the last word of the final row
+/// are preserved.
+///
+/// Clusters that contain a control character or exceed `width` are skipped. An empty line yields
+/// one empty row. A `width` of 0 yields none.
 ///
 /// The rules are ratatui's word wrapper's, except that a wide character that would cross the
 /// row's edge starts the next row.

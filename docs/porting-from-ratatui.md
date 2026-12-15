@@ -1,8 +1,8 @@
 # Porting from ratatui and crossterm
 
-Termelon takes the place of both. Its text, style and layout types and its widgets keep ratatui's
-names, fields and builders, so most drawing code ports by changing its imports. The terminal,
-events and tests change more, and this page goes through them.
+Termelon replaces both ratatui and crossterm. It keeps ratatui's names, fields, and builders for
+text, styles, layouts, and widgets. Most drawing code needs only new imports. Terminal setup, event
+handling, and tests need more changes.
 
 ```toml
 [dependencies]
@@ -18,21 +18,22 @@ termelon = { version = "0.2", features = ["testing"] }
 |---|---|
 | `ratatui::text::{Span, Line, Text}` | `termelon::text::{Span, Line, Text}` |
 | `ratatui::style::{Style, Color, Modifier}` | `termelon::style::{Style, Color, Modifier}` |
-| `ratatui::layout::{Rect, Position, Size, Layout, Constraint, Alignment}` | `termelon::layout::{...}`, the same names |
+| `ratatui::layout::{Rect, Position, Size, Layout, Constraint, Alignment}` | `termelon::layout::{...}` (same names) |
 | `ratatui::buffer::Buffer` | `termelon::buffer::Buffer` |
-| `ratatui::widgets::{Widget, Block, Borders, Clear, Paragraph, Wrap, Padding}` | `termelon::widgets::{...}`, the same names |
-| `ratatui::symbols::border::{Set, PLAIN, ROUNDED, ...}` | `termelon::widgets::BorderSet`, with `BorderSet::PLAIN`, `ROUNDED`, `THICK`, `DOUBLE` and `ASCII` |
+| `ratatui::widgets::{Widget, Block, Borders, Clear, Paragraph, Wrap, Padding}` | `termelon::widgets::{...}` (same names) |
+| `ratatui::symbols::border::{Set, PLAIN, ROUNDED, ...}` | `termelon::widgets::BorderSet` with `BorderSet::PLAIN`, `ROUNDED`, `THICK`, `DOUBLE`, and `ASCII` |
 | `ratatui::{Terminal, Frame}` | `termelon::{Terminal, Frame}` |
-| `crossterm::event::{Event, KeyEvent, KeyCode, KeyModifiers, KeyEventKind, MouseEvent, MouseEventKind}` | `termelon::event::{...}`, the same names |
+| `crossterm::event::{Event, KeyEvent, KeyCode, KeyModifiers, KeyEventKind, MouseEvent, MouseEventKind}` | `termelon::event::{...}` (same names) |
 | `ratatui::backend::TestBackend` | `termelon::testing::TestTerminal` |
 
-The most used types are also at the crate's root, as in `use termelon::{Line, Span, Style}`.
+You can also import common types from the crate root with `use termelon::{Line, Span, Style}`, for
+example.
 
 ## The terminal
 
-One call takes the place of raw mode, the alternate screen, mouse capture, bracketed paste,
-focus reports, the kitty keyboard flags and the backend. Closing, dropping or a panic gives all of
-it back.
+`Terminal::open` sets up the backend, raw mode, the alternate screen, mouse capture, bracketed
+paste, focus reports, and kitty keyboard flags in one call. Closing or dropping the terminal
+restores the previous state. The panic hook also restores it on panic.
 
 ```rust
 use termelon::{Drawn, Options, Terminal};
@@ -49,31 +50,34 @@ terminal.close()?;
 
 | ratatui and crossterm | termelon |
 |---|---|
-| `enable_raw_mode`, `EnterAlternateScreen`, `EnableMouseCapture`, `EnableBracketedPaste`, `EnableFocusChange`, `PushKeyboardEnhancementFlags` | `Terminal::open(options)`, with `Options` choosing the mouse mode, paste, focus and keyboard |
-| `disable_raw_mode`, `LeaveAlternateScreen` and the rest | `terminal.close()`, or dropping it |
-| `Terminal::new(CrosstermBackend::new(stdout()))` | Nothing. The terminal writes through a thread of its own |
-| `terminal.draw(...)?` returning the completed frame | `terminal.draw(...)?` returning `Drawn`, `Held` while the terminal hasn't taken the last frame |
-| `terminal.clear()` | `terminal.clear()`, which makes the next frame redraw everything without asking the terminal anything |
-| `terminal.size()` | `terminal.size()`, read without a system call |
+| `enable_raw_mode`, `EnterAlternateScreen`, `EnableMouseCapture`, `EnableBracketedPaste`, `EnableFocusChange`, `PushKeyboardEnhancementFlags` | `Terminal::open(options)`. Use `Options` to configure mouse mode, paste, focus, and keyboard. |
+| `disable_raw_mode`, `LeaveAlternateScreen`, and the rest | Call `terminal.close()` or drop the terminal. |
+| `Terminal::new(CrosstermBackend::new(stdout()))` | No separate setup. The terminal has a dedicated writer thread. |
+| `terminal.draw(...)?` returns the completed frame | `terminal.draw(...)?` returns `Drawn`. If the terminal hasn't taken the last frame yet, it returns `Held` without drawing the new frame. |
+| `terminal.clear()` | `terminal.clear()` schedules a full redraw on the next frame without querying the terminal. |
+| `terminal.size()` | `terminal.size()` returns the size without a system call. |
 | `execute!(stdout, SetTitle(..))` | `terminal.set_title(..)` |
 | An OSC 52 write of your own | `terminal.copy_to_clipboard(..)` |
 | A BEL of your own | `terminal.bell()` |
 | Printing after the program ends | `terminal.close_with_tail(bytes)` |
 
-Nothing may write to standard output or standard error while the terminal is open, since its writer
-thread owns the screen. A frame that's held isn't lost. The next one carries every change since the
-last frame the terminal took, so a slow terminal gets one current frame rather than a backlog.
+Don't write to standard output or standard error while the terminal is open. Its writer thread
+owns the screen. If `draw` returns `Held`, the next frame includes all changes since the last
+frame the terminal accepted. A slow terminal gets the current frame instead of a backlog.
 
-`terminal.draw_regions(&regions, ...)` is new. It redraws a few rectangles over the last frame, such
-as a spinner, and writes only what changed in them.
+Termelon also provides `terminal.draw_regions(&regions, ...)` for partial redraws. Use it to
+redraw a few rectangles over the last frame (for example, to update a spinner). It writes only the
+changes in those regions.
 
 ## Frames and buffers
 
-`Frame` has `area()`, `render_widget(widget, area)`, `buffer_mut()` and `set_cursor_position(pos)`
-as in ratatui, and `set_cursor(Some(Cursor { position, shape, blinking }))` for a cursor shape. A
-frame that sets no cursor hides it.
+`Frame` supports ratatui's `area()`, `render_widget(widget, area)`, `buffer_mut()`, and
+`set_cursor_position(pos)`. To choose the cursor shape, use
+`set_cursor(Some(Cursor { position, shape, blinking }))`. The cursor stays hidden on any frame that
+doesn't set it.
 
-The buffer can't be indexed, since a cell alone can't say its text when it holds a grapheme cluster.
+A cell needs the buffer to look up the text of a grapheme cluster, so Termelon uses accessors
+instead of indexing.
 
 | ratatui | termelon |
 |---|---|
@@ -83,63 +87,74 @@ The buffer can't be indexed, since a cell alone can't say its text when it holds
 | `buf.area` | `buf.area()` |
 | `buf.set_string`, `set_stringn`, `set_span`, `set_line`, `set_style` | The same |
 
-Positions outside the buffer give `None` rather than a panic. The cells a wide character covers give
-an empty symbol, so joining a row's symbols gives the row as the terminal shows it. Writing over
-part of a wide character turns the rest of it into spaces, where ratatui leaves half a character
-the terminal won't show.
+Outside the buffer, `cell` and `cell_mut` return `None` and `symbol` returns an empty string. None
+of them panic. The continuation cells of a wide character also have empty symbols, so joining the
+symbols in a row gives the text as it appears on screen.
+
+If you overwrite part of a wide character, Termelon replaces the rest with spaces. In ratatui this
+leaves half a character that the terminal won't display.
 
 ## Text and widths
 
-`Span`, `Line` and `Text` have ratatui's fields (`content`, `style`, `spans`, `lines`, `alignment`)
-and constructors. `width()` measures with the terminal's width profile, which `Terminal::open` makes
-the process's, so a program's wrapping and alignment agree with the cells it draws. That's where it
-differs from ratatui's unicode-width measure. An emoji sequence the terminal doesn't join takes the
-cells it really takes, and a control character takes none. `text::wrap` breaks a line into rows by
-words, as a wrapped paragraph does.
+`Span`, `Line`, and `Text` have the same constructors and fields as in ratatui (`content`, `style`,
+`spans`, `lines`, `alignment`).
+
+Instead of ratatui's `unicode-width` measurement, `width()` uses the terminal's width profile.
+`Terminal::open` sets this profile for the process so wrapping and alignment match the cells on
+screen. If the terminal displays the parts of an emoji sequence separately, the width reflects
+that. Control characters take no cells.
+
+`text::wrap` splits a line into rows at word boundaries just as a wrapped paragraph does.
 
 ## Widgets
 
-`Block`, `Borders`, `Clear`, `Paragraph`, `Wrap` and `Padding` take ratatui's builders and draw what
-ratatui's draw, cell for cell. One difference is on purpose. A wrapped paragraph moves a wide
-character that would cross the right edge of a row to the next row, where ratatui lets it overflow
-by a cell. `BorderType` and `border_type` aren't there, and `border_set(BorderSet::ROUNDED)` does
-what `border_type(BorderType::Rounded)` did.
+`Block`, `Borders`, `Clear`, `Paragraph`, `Wrap`, and `Padding` use ratatui's builders and match
+its output cell for cell with one deliberate exception. If a wide character would cross the right
+edge of a wrapped paragraph, Termelon moves it to the next row. Ratatui lets it overflow by one
+cell.
 
-List, Table, Tabs, Gauge, Scrollbar, Sparkline, Chart, Canvas and the stateful widgets aren't in
-termelon. A widget of your own ports with the `Widget` trait, whose `render(self, area, buf)` has
-ratatui's shape.
+Termelon omits `BorderType` and `border_type`. Replace `border_type(BorderType::Rounded)` with
+`border_set(BorderSet::ROUNDED)`.
+
+Termelon doesn't include List, Table, Tabs, Gauge, Scrollbar, Sparkline, Chart, Canvas, or the
+stateful widgets. To port a custom widget, implement `Widget`. Its `render(self, area, buf)`
+method has the same signature as in ratatui.
 
 ## Events
 
-`terminal.events()` gives an `Events`, which every call shares.
+Each call to `terminal.events()` returns an `Events` handle to the same queue.
 
 | crossterm | termelon |
 |---|---|
-| `event::poll(timeout)` and `event::read()` | `events.next_timeout(timeout)`, `Ok(None)` when nothing came |
-| `event::read()` in a loop until `poll` says empty | `events.batch()`, everything already queued |
-| `EventStream` | `events.next().await`, on any executor, and `Stream` with the `stream` feature |
+| `event::poll(timeout)` and `event::read()` | `events.next_timeout(timeout)` returns `Ok(None)` on timeout. |
+| `event::read()` in a loop until `poll` reports an empty queue | `events.batch()` returns all queued events. |
+| `EventStream` | `events.next().await` works on any executor. The `stream` feature adds `Stream`. |
 | `Event::Resize(w, h)` | `Event::Resize(Size)` |
 | `Event::Key(KeyEvent { code, modifiers, kind, .. })` | The same fields |
 
-Key releases come from the Windows console, as in crossterm, and under the kitty protocol where
-`Options::keyboard` asks for them, so a program keeps filtering `KeyEventKind::Release` where it
-did. A typed capital is `Char('A')` with `SHIFT`, Shift+Tab is `BackTab`, and Ctrl+J differs from
-Enter, as in crossterm. `Event::Paste` holds the whole paste, with its line breaks as `\n`. After a
-suspend (`terminal.suspend()`) and a resume, the events get `Event::Resumed` and the next frame
-redraws everything.
+Keep any filters for `KeyEventKind::Release`. The Windows console reports key releases as it does
+in crossterm. Terminals that support the kitty protocol also report releases when requested
+through `Options::keyboard`.
+
+As in crossterm, typing a capital A gives `Char('A')` with `SHIFT`, Shift+Tab gives `BackTab`, and
+Ctrl+J is distinct from Enter. `Event::Paste` contains the entire paste and uses `\n` for line
+breaks.
+
+On Unix the program receives `Event::Resumed` when it resumes after `terminal.suspend()`. The next
+frame redraws the whole screen. On Windows `suspend()` returns an I/O error of kind `Unsupported`.
 
 ## Tests
 
-`TestTerminal` replaces `TestBackend` with `Terminal::new`. It runs the real encoder and feeds a
-terminal emulator, so a test sees what a terminal would show.
+Use `TestTerminal` instead of passing a `TestBackend` to `Terminal::new`. It sends the real
+encoder's output to a terminal emulator so your tests see what a terminal would display.
 
 | ratatui | termelon |
 |---|---|
 | `Terminal::new(TestBackend::new(80, 24))` | `TestTerminal::new(80, 24)` |
-| `terminal.draw(...)` | `term.draw(...)`, never held |
-| `terminal.backend().buffer()` | `term.screen()` for what the terminal shows, or the buffer of the `CompletedFrame` that `draw` returns |
-| `terminal.backend().assert_buffer_lines([...])` | `assert_eq!(term.screen().rows(), [...])`, or `golden::assert_text` |
-| `terminal.get_cursor_position()` | `term.cursor()`, with the shape, and `None` when it's hidden |
+| `terminal.draw(...)` | `term.draw(...)` never holds a frame. |
+| `terminal.backend().buffer()` | Use `term.screen()` for the visible screen or get the buffer from the `CompletedFrame` returned by `draw`. |
+| `terminal.backend().assert_buffer_lines([...])` | `assert_eq!(term.screen().rows(), [...])` or `golden::assert_text` |
+| `terminal.get_cursor_position()` | `term.cursor()` includes the shape and returns `None` if the cursor is hidden. |
 | `backend.resize(w, h)` | `term.resize(w, h)` |
 
-[testing.md](testing.md) covers goldens, styled text, terminal profiles and the bytes.
+See [Testing](testing.md) for golden files, styled text, terminal profiles, and output bytes.

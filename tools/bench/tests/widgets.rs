@@ -1,12 +1,13 @@
-//! termelon's widgets draw what ratatui's draw. Each case builds the same widget for both, draws
-//! it over the same cells, and compares the screens, each cell a terminal would show with its
-//! colours and modifiers.
+//! Draws the same widget with termelon and ratatui over the same cells. Compares the visible
+//! cells including their colours and modifiers.
 //!
-//! The cases leave out the places where termelon draws differently on purpose. Its buffer skips
-//! zero-width clusters where ratatui appends them to the cell before, and a write over half of a
-//! wide character blanks the rest of it. A control character takes no cells in a line's width,
-//! where ratatui's `Line::width` counts one for it and then draws nothing. A paragraph never lets
-//! a wide character overflow the right edge of a row.
+//! The cases exclude intentional differences:
+//!
+//! - Termelon skips zero-width clusters. ratatui appends them to the preceding cell.
+//! - Termelon blanks the rest of a wide character when a write overwrites one half.
+//! - Termelon counts zero cells for a control character. ratatui's `Line::width` counts one but
+//!   draws nothing.
+//! - Termelon prevents a wide character from overflowing a paragraph's right edge.
 
 use ratatui::buffer::Buffer as RBuffer;
 use ratatui::layout::{Alignment as RAlignment, Rect as RRect};
@@ -716,10 +717,9 @@ impl ParagraphCase {
             })
     }
 
-    /// Whether ratatui lets a wide character overflow a wrapped row of this paragraph, which
-    /// termelon moves to the next row instead. The text is drawn whole with spare columns marked
-    /// on the right, and a row overflows when it writes over a mark or ends with a wide character
-    /// in the last column.
+    /// Checks whether ratatui lets a wide character overflow a wrapped row. Termelon moves that
+    /// character to the next row. Draw all the text and mark spare columns on the right. A row
+    /// overflows if it overwrites a mark or ends with a wide character in its last column.
     fn overflows_in_ratatui(&self) -> bool {
         let Some(trim) = self.wrap else {
             return false;

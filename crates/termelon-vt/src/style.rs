@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 /// A colour, as the program asked for it.
 ///
-/// The sixteen named colours (`SGR 30` to `37` and `90` to `97`) stay apart from
-/// [`Indexed`](Color::Indexed) (`SGR 38;5;n`), because programs write them differently and a terminal
-/// with only sixteen colours may know only the first form. The names are ratatui's.
+/// The sixteen named colours use `SGR 30` to `37` and `90` to `97`. They stay distinct from
+/// [`Indexed`](Color::Indexed) colours (`SGR 38;5;n`) because programs encode them differently. A
+/// 16-colour terminal may recognise only the first form. The names match ratatui's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Color {
     /// The terminal's default colour.

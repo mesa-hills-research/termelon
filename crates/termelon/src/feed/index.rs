@@ -1,17 +1,17 @@
-//! The items in order, their heights and the prefix sums over them, and the table from an
-//! item's id to its place.
+//! An index of items in order with their heights, prefix sums, and a mapping from item ID to
+//! position.
 //!
-//! Items sit in leaves of up to [`LEAF`] in order, and three Fenwick trees over the leaves keep
-//! the sum of their heights, their count, and whether each holds a stale height. A lookup by id,
-//! by offset or by rank, and a change of one height, each cost a walk of a tree and a scan of one
-//! leaf. A leaf that splits or empties rebuilds the trees, which costs the number of leaves.
+//! Each leaf holds up to [`LEAF`] items. Three Fenwick trees track total height, item count, and
+//! whether each leaf contains a stale height. Looking up an item by ID, offset, or rank and
+//! updating a height each take one tree traversal and a scan of one leaf. Splitting or emptying a
+//! leaf rebuilds the trees in time proportional to the number of leaves.
 //!
-//! A height is fresh when it was measured at the current epoch. Bumping the epoch makes every
-//! height stale without visiting any item, only the leaves.
+//! A height is fresh if measured in the current epoch. Advancing the epoch marks all heights
+//! stale by visiting only the leaves.
 //!
-//! An id names a slot, which holds the item's leaf while it lives, and a removed item's slot is
-//! reused under a new generation. Slots and leaves are kept in chunks that never move, so adding
-//! an item never stops to copy or rehash a table.
+//! An ID identifies a slot that stores the item's leaf until removal. A reused slot gets a new
+//! generation. Slots and leaves live in fixed chunks so inserting an item never requires copying
+//! or rehashing a table.
 
 use core::cmp::Ordering;
 use core::ops::{Index as At, IndexMut};
@@ -725,7 +725,7 @@ mod tests {
         }
     }
 
-    /// The same list kept the plain way, each item's id, key, height and whether it's fresh.
+    /// The same list kept the plain way, each item's id, key, height, and whether it's fresh.
     type Plain = Vec<(ItemId, u64, u32, bool)>;
 
     fn check(index: &Index<u64>, plain: &Plain) {
